@@ -1047,6 +1047,7 @@ function applyTheme() {
 matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
 let framed = null;              // 'fit' or 'top' until the user turns, moves or zooms the view
 controls.addEventListener('start', () => { framed = null; });
+controls.addEventListener('change', () => { need = true; });      // the wheel moves the camera between frames: draw that too
 function sizeCanvas() {
   const r = view.getBoundingClientRect(); if (!r.width) return;
   renderer.setSize(r.width, r.height); lineMat.resolution.set(r.width, r.height);
