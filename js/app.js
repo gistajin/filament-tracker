@@ -275,7 +275,7 @@ function switchView(view) {
   document.querySelector('main').classList.toggle('main-tool', isTool);
   if (isTool) {
     const frame = document.getElementById(isPapel ? 'papel-frame' : 'layers-frame');
-    if (!frame.getAttribute('src')) frame.setAttribute('src', isPapel ? 'papel-picado/index.html?v=2026-11-08b' : 'keychain-layers/index.html?v=2026-12-28i');
+    if (!frame.getAttribute('src')) frame.setAttribute('src', isPapel ? 'papel-picado/index.html?v=2026-11-08b' : 'keychain-layers/index.html?v=2026-12-28j');
     document.querySelector('.display-toggle').style.display = 'none';
     document.getElementById('stats-row').classList.add('hidden');
     document.getElementById('table-view').classList.add('hidden');
