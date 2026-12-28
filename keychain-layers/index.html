@@ -86,6 +86,9 @@ main { position: relative; min-width: 0; min-height: 0; }
 #sel-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .two { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
 .two input[type=text], .two select { width: 100%; }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.three label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+.three input[type=number] { width: 100%; }
 .listhead { padding: 10px 16px 6px; }
 #list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 14px; scrollbar-gutter: stable; }
 .r { display: grid; grid-template-columns: 20px 14px minmax(0, 1fr) auto 62px; gap: 7px; align-items: center; padding: 3px 6px 3px 4px; border-radius: 6px; cursor: pointer; user-select: none; border: 1px solid transparent; }
@@ -146,7 +149,7 @@ main { position: relative; min-width: 0; min-height: 0; }
         <div class="seg" data-key="bprof"><button data-v="round">Round</button><button data-v="chamfer">Chamfer</button><button data-v="cove">Cove</button><button data-v="none">None</button></div>
         <div class="seg" data-key="bsides"><button data-v="top">Top</button><button data-v="both">Both</button><button data-v="bottom">Bottom</button></div>
       </section>
-      <section id="s-rb"><h2>Raised shapes bevel</h2>
+      <section id="s-rb"><h2 title="Used by every raised shape that has no bevel of its own">Raised shapes bevel</h2>
         <div class="seg" data-key="prof"><button data-v="round">Round</button><button data-v="chamfer">Chamfer</button><button data-v="cove">Cove</button><button data-v="none">None</button></div>
       </section>
       <section id="s-tab">
@@ -187,6 +190,7 @@ main { position: relative; min-width: 0; min-height: 0; }
             <dt>Ctrl+Shift+G</dt><dd>Ungroup them</dd>
             <dt>Ctrl+Z / Ctrl+Y</dt><dd>Undo / redo</dd>
             <dt>Ctrl+S</dt><dd>Save the project</dd>
+            <dt>Bevel</dt><dd>The left side sets it for all raised shapes; the right side changes only the selected ones</dd>
             <dt>Color square</dt><dd>Pick a color already in use to move the shape into that group, or choose any other color</dd>
             <dt>Drag the tab</dt><dd>Move the ring tab around the base</dd>
           </dl>
@@ -213,6 +217,8 @@ main { position: relative; min-width: 0; min-height: 0; }
         <div class="field"><label for="sel-h">Height above base</label><div class="num"><input type="number" id="sel-h" step="0.1" min="0"><span>mm</span></div><input type="range" id="sel-h-r" min="0" max="5" step="0.1" aria-label="Height above base"></div>
         <div class="two"><input type="text" id="sel-name" aria-label="Name" placeholder="Name"><button id="sel-color" title="Color" aria-label="Color" aria-haspopup="true"></button></div>
         <select id="sel-role" aria-label="What the shape is"><option value="" hidden>Mixed</option><option value="raise">Raised</option><option value="cut">Cut-out (base shows)</option><option value="base">Base outline only</option><option value="off">Ignored</option></select>
+        <select id="sel-bev" aria-label="Bevel of the selected shapes"><option value="" hidden>Bevel: mixed</option><option value="same">Bevel: same as the others</option><option value="round">Bevel: round</option><option value="chamfer">Bevel: chamfer</option><option value="cove">Bevel: cove</option><option value="none">Bevel: none</option></select>
+        <div class="three" id="sel-bev-nums"><label>Width<input type="number" id="sel-bw" min="0" step="0.05"></label><label>Height<input type="number" id="sel-bh" min="0" step="0.05"></label><label>Segments<input type="number" id="sel-segs" min="1" step="1"></label></div>
         <div class="btns"><button id="grp">Group</button><button id="ungrp">Ungroup</button></div>
       </div>
     </div>
@@ -463,6 +469,9 @@ function orientShape(sh) {
   for (const h of sh.holes) { const r = cleanRing(h, EPS); if (!r) continue; if (signedArea(r) > 0) r.reverse(); holes.push(r); }
   return { outer, holes };
 }
+// Outlines that cross themselves leave microscopic holes. Anything narrower than 0.1 mm cannot print,
+// and a single one would stop the bevel of the whole shape, so it is filled.
+const dropCrumbs = t => ({ outer: t.outer, holes: t.holes.filter(h => { const c = toC(h); if (!C.Clipper.Orientation(c)) c.reverse(); return grow([c], -0.05).length > 0; }) });
 const PROFILES = {   // t∈[0,1] → [inset fraction, height fraction]
   chamfer: t => [t, t],
   round:   t => { const a = t * Math.PI / 2; return [1 - Math.cos(a), Math.sin(a)]; },
@@ -586,6 +595,7 @@ function solid(shape, H, prof, wTop, wBot, h, segs, sink = 0) {
    ====================================================================== */
 const memo = {};
 const cached = (slot, key, fn) => { if (!memo[slot] || memo[slot].key !== key) memo[slot] = { key, val: fn() }; return memo[slot].val; };
+const bevOf = s => s.bev || S;                  // a shape's own bevel, or the one on the left
 const isCut = s => s.role === 'cut' || (s.role === 'raise' && !(s.h > 0));
 
 function outlines() {                          // every shape in mm, centred, y up
@@ -672,30 +682,29 @@ function withTab(B) {
 }
 function buildGeometry() {
   const O = outlines(), vis = visibleRegions(O), B = baseOutline(O), T = withTab(B);
-  const notes = { reduced: 0, islands: 0 };
+  const notes = { reduced: [], islands: 0 };
   // Pieces keep clear of the ring hole.
   let regions = vis;
   if (T.tab) {
     const keep = disc(T.tab.x, T.tab.y, T.tab.r + Math.max(0.4, S.bbw)), kb = boundsC([keep]);
     regions = vis.map((p, i) => p && p.length && bbHit(O.bbs[i], kb, 20) ? clip(p, [keep], C.ClipType.ctDifference) : p);
   }
-  const bevelKey = [S.prof, S.bw, S.bh, S.segs].join();
   const pieces = A.shapes.map((s, i) => {
     const reg = regions[i]; if (!reg) return null;
-    const c = s.cache;
-    if (c && c.reg === reg && c.h === s.h && c.key === bevelKey) { if (c.val.reduced) notes.reduced++; return c.val; }
-    const shapes = treeToShapes(union(reg, true)).filter(t => areaC([toC(t.outer), ...t.holes.map(toC)]) > 0.02).map(orientShape).filter(Boolean);
+    const c = s.cache, bv = bevOf(s), bevelKey = [bv.prof, bv.bw, bv.bh, bv.segs].join();
+    if (c && c.reg === reg && c.h === s.h && c.key === bevelKey) { if (c.val.reduced) notes.reduced.push(s.name); return c.val; }
+    const shapes = treeToShapes(union(reg, true)).filter(t => areaC([toC(t.outer), ...t.holes.map(toC)]) > 0.02).map(dropCrumbs).map(orientShape).filter(Boolean);
     const pos = []; let reduced = false;
-    for (const sh of shapes) { const r = solid(sh, s.h, S.prof, S.bw, 0, S.bh, S.segs); for (const v of r.pos) pos.push(v); reduced ||= r.reduced; }
+    for (const sh of shapes) { const r = solid(sh, s.h, bv.prof, bv.bw, 0, bv.bh, bv.segs); for (const v of r.pos) pos.push(v); reduced ||= r.reduced; }
     const val = { shapes, pos: new Float32Array(pos), reduced };
     s.cache = { reg, h: s.h, key: bevelKey, val };
-    if (reduced) notes.reduced++;
+    if (reduced) notes.reduced.push(s.name);
     return val;
   });
   // Base. Its top bevel may not eat into the area the pieces stand on.
   const holeC = T.tab ? [disc(T.tab.x, T.tab.y, T.tab.r)] : [];
   const basePaths = clip(T.paths, holeC, C.ClipType.ctDifference);
-  const baseShapes = treeToShapes(union(basePaths, true)).filter(t => areaC([toC(t.outer)]) > 0.05).map(orientShape).filter(Boolean);
+  const baseShapes = treeToShapes(union(basePaths, true)).filter(t => areaC([toC(t.outer)]) > 0.05).map(dropCrumbs).map(orientShape).filter(Boolean);
   notes.islands = baseShapes.length;
   let wTop = S.bsides === 'bottom' || S.bprof === 'none' ? 0 : S.bbw;
   const wBot = S.bsides === 'top' ? 0 : S.bbw;
@@ -808,7 +817,7 @@ function rebuildNow() {
     $('dims').textContent = `${z.x.toFixed(1)} × ${z.y.toFixed(1)} × ${z.z.toFixed(1)} mm`;
     const w = [];
     if (G.notes.islands > 1) w.push(`Base is in ${G.notes.islands} loose parts: raise the margin`);
-    if (G.notes.reduced) w.push(`Bevel narrowed on ${G.notes.reduced} thin shape${G.notes.reduced > 1 ? 's' : ''}`);
+    const nr = G.notes.reduced; if (nr.length) w.push(`Bevel narrowed to fit: ${nr.slice(0, 2).join(', ')}${nr.length > 2 ? ` and ${nr.length - 2} more` : ''}`);
     if (G.notes.baseBevel) w.push('Base bevel narrowed to fit');
     $('warn').textContent = w.join(' · '); $('warn').hidden = !w.length;
     if (refit || regrid) { applyTheme(); regrid = false; }
@@ -959,7 +968,7 @@ function syncList() {
   }
   const ids = [...sel].sort((a, b) => a - b), none = !ids.length;
   $('sel-body').classList.toggle('off', none); $('sel-body').inert = none;
-  if (none) { closeColors(); $('sel-color').style.background = ''; $('sel-title').textContent = 'Nothing selected'; for (const k of ['sel-h', 'sel-name']) $(k).value = ''; $('sel-h').placeholder = ''; $('sel-role').value = 'raise'; return; }
+  if (none) { closeColors(); $('sel-color').style.background = ''; $('sel-title').textContent = 'Nothing selected'; for (const k of ['sel-h', 'sel-name', 'sel-bw', 'sel-bh', 'sel-segs']) { $(k).value = ''; $(k).placeholder = k === 'sel-name' ? 'Name' : ''; } $('sel-bev').value = 'same'; $('sel-h').placeholder = ''; $('sel-role').value = 'raise'; return; }
   const g = common(ids, s => s.group), wholeGroup = g && ids.length > 1 && ids.length === membersOf(g).length;
   $('sel-title').textContent = ids.length === 1 ? '1 shape selected' : `${ids.length} shapes selected`;
   put($('sel-name'), ids.length === 1 ? A.shapes[ids[0]].name : wholeGroup ? A.groups[g].name : '');
@@ -969,6 +978,9 @@ function syncList() {
   const hr = $('sel-h-r'), hv = h ?? Math.max(...ids.map(i => A.shapes[i].h)); if (hv > +hr.max) hr.max = Math.ceil(hv * 1.5); put(hr, hv);
   $('sel-color').style.background = swatch(ids);
   $('sel-role').value = common(ids, s => s.role) ?? '';
+  $('sel-bev').value = common(ids, s => s.bev ? s.bev.prof : 'same') ?? '';
+  for (const [id, k] of [['sel-bw', 'bw'], ['sel-bh', 'bh'], ['sel-segs', 'segs']]) { const v = common(ids, s => bevOf(s)[k]); put($(id), v ?? ''); $(id).placeholder = v == null ? 'mixed' : ''; }
+  $('sel-bev-nums').classList.toggle('off', ids.every(i => bevOf(A.shapes[i]).prof === 'none'));
   $('grp').disabled = ids.length < 2 || !!wholeGroup;
   $('ungrp').disabled = ids.every(i => membersOf(A.shapes[i].group).length < 2);
 }
@@ -1026,6 +1038,20 @@ $('cpick').addEventListener('change', closeColors);
 addEventListener('pointerdown', e => { if (!$('cpop').contains(e.target) && !$('sel-color').contains(e.target)) closeColors(); }, true);
 $('list').addEventListener('scroll', closeColors);
 $('sel-role').addEventListener('change', e => { if (!e.target.value) return; pushUndo('role'); for (const i of sel) A.shapes[i].role = e.target.value; e.target.blur(); rebuild(); });
+// The first change to a shape's bevel gives it its own copy of the general one.
+const ownBevel = s => ({ prof: bevOf(s).prof, bw: bevOf(s).bw, bh: bevOf(s).bh, segs: bevOf(s).segs });
+$('sel-bev').addEventListener('change', e => {
+  const v = e.target.value; if (!v) return;
+  pushUndo('bev' + performance.now());
+  for (const i of sel) { const s = A.shapes[i]; s.bev = v === 'same' ? null : { ...ownBevel(s), prof: v }; }
+  e.target.blur(); syncList(); rebuild();
+});
+for (const [id, k, min] of [['sel-bw', 'bw', 0], ['sel-bh', 'bh', 0], ['sel-segs', 'segs', 1]]) $(id).addEventListener('input', e => {
+  const v = parseFloat(e.target.value); if (!isFinite(v) || v < min || !sel.size) return;
+  pushUndo(id + [...sel].join());
+  for (const i of sel) { const s = A.shapes[i]; s.bev = { ...ownBevel(s), [k]: v }; }
+  syncList(); rebuild();
+});
 $('grp').addEventListener('click', groupSelected);
 $('ungrp').addEventListener('click', ungroupSelected);
 $('bycolor').addEventListener('click', () => { pushUndo('bycolor'); groupByColor(); renderList(); });
@@ -1091,7 +1117,7 @@ $('top').addEventListener('click', () => fitView(true));
 let undoS = [], redoS = [], lastTag = '', lastT = 0, holding = false;
 addEventListener('pointerdown', () => { holding = true; lastTag = ''; }, true);      // a new press starts a new step
 for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { holding = false; }, true);
-const snap = () => JSON.stringify({ S, shapes: A.shapes.map(({ name, color, group, h, role }) => ({ name, color, group, h, role })), groups: A.groups, nextG: A.nextG });
+const snap = () => JSON.stringify({ S, shapes: A.shapes.map(({ name, color, group, h, role, bev }) => ({ name, color, group, h, role, bev: bev || null })), groups: A.groups, nextG: A.nextG });
 function pushUndo(tag) {                        // one step per slider drag or typed number
   dirty = true; const t = performance.now();
   if (tag !== lastTag || (!holding && t - lastT > 800)) { undoS.push(snap()); redoS = []; if (undoS.length > 80) undoS.shift(); }
@@ -1124,7 +1150,7 @@ function say(msg, bad) { $('status').textContent = $('status').title = msg; $('s
 function loadSVG(text, name) {
   let p; try { p = parseSVG(text); } catch (e) { console.error(e); say(`${name}: ${e.message}`, true); return false; }
   A.svg = text; A.name = name.replace(/\.svg$/i, ''); A.version++; A.groups = {}; A.nextG = 1;
-  A.shapes = p.shapes.map(s => ({ ...s, h: 1, role: 'raise', group: '' }));
+  A.shapes = p.shapes.map(s => ({ ...s, h: 1, role: 'raise', group: '', bev: null }));
   S.tx = S.ty = null; sel.clear(); openGroups.clear(); clearMeshes(); undoS = []; redoS = []; dirty = false;
   groupByColor(); $('fname').textContent = $('fname').title = name; refit = true;
   say(`${A.shapes.length} shapes in ${Object.keys(A.groups).length} color groups.` + (p.skipped.length ? ` Skipped: ${p.skipped.join(', ')}.` : ''), p.skipped.length > 0);
@@ -1233,8 +1259,8 @@ function fuse(M, soups) {                       // union of closed solids → on
   return pos;
 }
 function pieceSoups(i, z0, sink) {              // one closed solid per separate part of a shape
-  const p = G.pieces[i]; if (!p || !p.pos.length) return [];
-  return p.shapes.map(sh => { const pos = solid(sh, A.shapes[i].h, S.prof, S.bw, 0, S.bh, S.segs, sink).pos; for (let k = 2; k < pos.length; k += 3) pos[k] += z0; pos.label = A.shapes[i].name; return pos; });
+  const p = G.pieces[i], bv = bevOf(A.shapes[i]); if (!p || !p.pos.length) return [];
+  return p.shapes.map(sh => { const pos = solid(sh, A.shapes[i].h, bv.prof, bv.bw, 0, bv.bh, bv.segs, sink).pos; for (let k = 2; k < pos.length; k += 3) pos[k] += z0; pos.label = A.shapes[i].name; return pos; });
 }
 async function buildWhole() {
   const M = await manifoldReady; rebuildNow();
