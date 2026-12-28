@@ -281,7 +281,7 @@ const SAMPLE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260">
    State
    ====================================================================== */
 const S = {
-  size: 45, gap: 0.4,
+  size: 45, gap: 0.4, whole: true,
   baseH: 2, margin: 2, corner: null, notch: 1, fill: true, baseColor: '#5c1226', printer: 'A1',
   bprof: 'round', bbw: 0.3, bbh: 0.3, bsegs: 1, bsides: 'both',
   prof: 'round', bw: 0.3, bh: 0.3, segs: 1,
@@ -509,6 +509,103 @@ function turn(r, i) {                        // normals (into the material) of t
 }
 // Tips of slits sharper than the corner limit are doubled, so the bevel has a point for each side.
 const splitSlits = r => r.flatMap((p, i) => { const t = turn(r, i); return t.reflex && t.k < 2 / MITER ** 2 ? [p, p] : [p]; });
+// How many separate stretches of an outline pass a test (asked at the middle of each side).
+function stretches(t, test) {
+  let n = 0;
+  for (const r of [t.outer, ...t.holes]) {
+    const on = r.map((a, i) => { const b = r[(i + 1) % r.length]; return test((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); });
+    const k = on.filter((v, i) => v && !on[(i + 1) % on.length]).length; n += k || (on[0] ? 1 : 0);
+  }
+  return n;
+}
+// The thin parts of an area that join two places of its core (the area without anything narrower than 2d).
+function necks(area, core, d) {
+  const out = [];
+  for (const t of treeToShapes(union(clip(area, grow(core, d + 0.005), C.ClipType.ctDifference), true))) {
+    const g = clip(grow([toC(t.outer), ...t.holes.map(toC)], d + 0.03), area, C.ClipType.ctIntersection);
+    if (clip(g, core, C.ClipType.ctIntersection).filter(p => C.Clipper.Orientation(p)).length > 1) out.push(...g);     // one place only: a tail, not a neck
+  }
+  return out;
+}
+// Necks so short that both sides of the core nearly touch: found by closing the space between them.
+function shortNecks(area, core, d, all) {       // all: test every part fully, slower
+  const out = [], m = d + 0.05, closed = clip(grow(grow(core, m), -m), area, C.ClipType.ctIntersection);
+  const sides = core.map(fromC), edge = nearestOn(sides), runs = sides.map(q => { let n = 0; const at = q.map((a, i) => { const was = n, b = q[(i + 1) % q.length]; n += Math.hypot(b[0] - a[0], b[1] - a[1]); return was; }); return at.concat(n); });
+  // Two neighbouring sides that lie on far apart places of the core: its two sides meet in a point there.
+  const jumps = q => {
+    const on = q.map((a, i) => { const b = q[(i + 1) % q.length], [d, ri, k, t] = edge((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), w = runs[ri]; return d < 2.5e-5 ? [ri, w[k] + t * (w[k + 1] - w[k]), Math.hypot(b[0] - a[0], b[1] - a[1])] : null; });
+    return on.some((a, i) => { const b = on[(i + 1) % on.length]; if (!a || !b) return false; if (a[0] !== b[0]) return true; const all = runs[a[0]][runs[a[0]].length - 1], d = Math.abs(a[1] - b[1]); return Math.min(d, all - d) > 0.05 + a[2] + b[2]; });
+  };
+  for (const t of treeToShapes(union(clip(closed, core, C.ClipType.ctDifference), true))) {
+    if (!all && stretches(t, (x, y) => edge(x, y)[0] < 2.5e-5) < 2 && !jumps(t.outer)) continue;            // just a filled corner
+    const g = clip(grow([toC(t.outer), ...t.holes.map(toC)], 0.01), area, C.ClipType.ctIntersection);
+    if (clip(g, core, C.ClipType.ctIntersection).filter(p => C.Clipper.Orientation(p)).length > 1) out.push(...g);
+  }
+  return out;
+}
+// Necks thinner than 0.1 mm cannot print, but they would tie big pieces together and spoil their bevel: cut them.
+function cutHairs(paths) {
+  const core = grow(paths, -0.05, C.JoinType.jtMiter, MITER); if (!core.length) return paths;
+  const hair = necks(paths, core, 0.05); if (!hair.length) return paths;
+  return clip(paths, clip(hair, grow(core, 0.05), C.ClipType.ctDifference), C.ClipType.ctDifference);
+}
+// The inset of a shape with thin necks: full width wherever it fits and none along the necks, so the top
+// stays in one piece. null when that is not possible.
+const insetMemo = new WeakMap();
+function bridgedInset(rings, x) {
+  let m = insetMemo.get(rings[0]); if (!m || m.size > 40) insetMemo.set(rings[0], m = new Map());
+  const k = x.toFixed(4); if (!m.has(k)) m.set(k, findBridged(rings, x)); return m.get(k);
+}
+function findBridged(rings, x) {
+  const P = rings.map(toC), whole = q => { const o = q.filter(p => C.Clipper.Orientation(p)).length; return o === 1 && q.length - o === rings.length - 1; };
+  const full = grow(P, -x, C.JoinType.jtMiter, MITER); if (whole(full)) return full;
+  if (!full.length) return null;
+  for (const slow of [false, true]) {           // the quick search can miss a neck
+    const links = union([...necks(P, full, x), ...shortNecks(P, full, x, slow)]), joined = union([...full, ...links]);
+    // Let the bevel fade out towards a neck instead of stopping short: fill the notches beside it with a wide curve.
+    const R = Math.max(0.5, 2.5 * x), soft = clip(grow(grow(joined, R), -R), P, C.ClipType.ctIntersection), beside = grow(links, 0.02), spots = beside.map(p => boundsC([p]));
+    const fades = treeToShapes(union(clip(soft, joined, C.ClipType.ctDifference), true)).map(t => [toC(t.outer), ...t.holes.map(toC)]).filter(q => { const bb = boundsC(q), hit = beside.filter((_, i) => bbHit(bb, spots[i], 0)); return hit.length && clip(q, hit, C.ClipType.ctIntersection).length; });
+    // Specks left open between the core and a neck are filled; openings of the shape itself stay.
+    const all = union([...joined, ...grow(fades.flat(), 0.003)]).filter(p => C.Clipper.Orientation(p) || areaC(clip([p.slice().reverse()], P, C.ClipType.ctDifference)) > 1e-4);
+    const top = clip(all, P, C.ClipType.ctIntersection); if (whole(top)) return top;
+    if (whole(all)) return all;
+  }
+  return null;
+}
+// Finds the nearest place on some outlines without looking at every side: sides are filed in 0.5 mm squares.
+function nearestOn(rings) {
+  const W = 0.5, box = new Map(), sides = [], key = (i, j) => i * 100003 + j, f = v => Math.floor(v / W);
+  rings.forEach((r, ri) => r.forEach((a, i) => {
+    const b = r[(i + 1) % r.length], id = sides.push([a, b, ri, i]) - 1, n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / W * 2)); let was = null;
+    for (let k = 0; k <= n; k++) { const q = key(f(a[0] + (b[0] - a[0]) * k / n), f(a[1] + (b[1] - a[1]) * k / n)); if (q !== was) { was = q; const c = box.get(q); if (c) c.push(id); else box.set(q, [id]); } }
+  }));
+  return (x, y) => {                            // → [squared distance, ring, side, t]
+    let best = Infinity, at = null; const cx = f(x), cy = f(y);
+    const look = c => { if (c) for (const id of c) {
+      const [a, b, ri, i] = sides[id], dx = b[0] - a[0], dy = b[1] - a[1]; let t = ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1e-18); t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const d = (x - a[0] - t * dx) ** 2 + (y - a[1] - t * dy) ** 2; if (d < best || (d === best && id < at[4])) { best = d; at = [d, ri, i, t, id]; }
+    } };
+    for (let k = 0; k < 14; k++) {
+      if (k > 1 && best <= ((k - 1.5) * W) ** 2) return at;       // the half square covers sides that only clip a corner of a square
+      for (let i = -k; i <= k; i++) for (let j = -k; j <= k; j += Math.abs(i) === k || !k ? 1 : 2 * k) look(box.get(key(cx + i, cy + j)));
+    }
+    for (const c of box.values()) look(c); return at;
+  };
+}
+// Points on the outline opposite every corner of the insets, so the bevel can follow them.
+function matchPoints(rings, insets) {
+  const extra = rings.map(r => r.map(() => []));
+  const find = nearestOn(rings);
+  for (const path of insets) for (const [x, y] of fromC(path)) {
+    const [, ri, i, t] = find(x, y), a = rings[ri][i], b = rings[ri][(i + 1) % rings[ri].length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (t * L > 0.03 && (1 - t) * L > 0.03) extra[ri][i].push([t, L]);
+  }
+  return rings.map((r, ri) => r.flatMap((a, i) => {
+    const b = r[(i + 1) % r.length], out = [a]; let last = 0;
+    for (const [t, L] of extra[ri][i].sort((p, q) => p[0] - q[0])) if ((t - last) * L > 0.03) { out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]); last = t; }
+    return out;
+  }));
+}
 function insetRings(rings, inset) {          // null when the inset closes up or splits the shape
   const out = grow(rings.map(toC), -inset, C.JoinType.jtMiter, MITER);
   const paths = out.map(p => { const pts = fromC(p); return { pts, hole: signedArea(pts) < 0, bb: ringBB(pts) }; });
@@ -520,7 +617,7 @@ function insetRings(rings, inset) {          // null when the inset closes up or
     const cands = paths.filter(p => p.hole === isHole && p.bb.x0 <= bb.x1 + m && p.bb.x1 >= bb.x0 - m && p.bb.y0 <= bb.y1 + m && p.bb.y1 >= bb.y0 - m);
     if (!cands.length) return null;
     const nearest = (px, py) => {
-      let best = Infinity, bx = px, by = py;
+      let best = Infinity, bx = px, by = py, on = cands[0], s = 0;
       for (const c of cands) {
         const P = c.pts, n = P.length;
         for (let i = 0; i < n; i++) {
@@ -528,10 +625,10 @@ function insetRings(rings, inset) {          // null when the inset closes up or
           let t = ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy || 1);
           t = t < 0 ? 0 : t > 1 ? 1 : t;
           const qx = a[0] + t * dx, qy = a[1] + t * dy, d2 = (px - qx) ** 2 + (py - qy) ** 2;
-          if (d2 < best) { best = d2; bx = qx; by = qy; }
+          if (d2 < best) { best = d2; bx = qx; by = qy; on = c; s = i + t; }
         }
       }
-      return [bx, by, best];
+      return [bx, by, best, on, s];
     };
     const corner = r.map((p, i) => {
       const N = turn(r, i), k = N.k; let to = null;
@@ -539,11 +636,11 @@ function insetRings(rings, inset) {          // null when the inset closes up or
         const w = Math.tan(Math.acos(Math.max(-1, k - 1)) / 4), [ux, uy] = N.dup < 0 ? N.n1 : N.n2;
         to = [p[0] + inset * (ux - N.dup * uy * w), p[1] + inset * (uy + N.dup * ux * w)];
       } else if (k > 0.02) to = [p[0] + inset * (N.n1[0] + N.n2[0]) / k, p[1] + inset * (N.n1[1] + N.n2[1]) / k];
-      if (to) { const c = nearest(to[0], to[1]); if (c[2] < 0.005 ** 2) return [c[0], c[1]]; }
+      if (to) { const c = nearest(to[0], to[1]); if (c[2] < 0.005 ** 2) return c; }
       return null;
     });
-    const near = r.map((p, i) => corner[i] ? null : nearest(p[0], p[1]).slice(0, 2));
-    const at = i => corner[i] || (near[i] ||= nearest(r[i][0], r[i][1]).slice(0, 2));
+    const near = r.map((p, i) => corner[i] ? null : nearest(p[0], p[1]));
+    const at = i => corner[i] || (near[i] ||= nearest(r[i][0], r[i][1]));
     for (let again = true; again;) {          // an edge that turned around: its corners are gone after all
       again = false;
       for (let i = 0, n = r.length; i < n; i++) {
@@ -552,20 +649,110 @@ function insetRings(rings, inset) {          // null when the inset closes up or
         if ((r[j][0] - r[i][0]) * (q[0] - p[0]) + (r[j][1] - r[i][1]) * (q[1] - p[1]) < -1e-9) { corner[i] = corner[j] = null; again = true; }
       }
     }
-    res.push(r.map((_, i) => at(i)));
+    // Points have to follow each other along the outline: one that slipped back, even a hair, waits at the last one.
+    const pts = r.map((_, i) => at(i)), on = pts[0][3];
+    if (pts.every(p => p[3] === on)) {
+      const n = on.pts.length; let u = 0, last = pts[0];
+      for (let i = 1; i < pts.length; i++) {
+        let d = (pts[i][4] - last[4]) % n; if (d > n / 2) d -= n; else if (d < -n / 2) d += n;
+        if (d < 0) pts[i] = last; else if (u + d > n) pts[i] = last = pts[0]; else { u += d; last = pts[i]; }
+      }
+    }
+    res.push(pts.map(p => [p[0], p[1]]));
   }
   return res;
 }
-function extrudeShape(shape, layers) {       // → { pos, ok }
-  const pos = [], rings = [shape.outer, ...shape.holes].map(splitSlits), cache = new Map([[0, rings]]);
-  for (const L of layers) if (!cache.has(L.inset)) { const r = insetRings(rings, L.inset); if (!r) return { pos, ok: false }; cache.set(L.inset, r); }
+// Where the points of a ring land on the outline of the next layer, in order along it: u counts its corners.
+function landing(ring, T, inset) {
+  const n = T.length;
+  const find = nearestOn([T]), nearest = (x, y) => {
+    const [d, , i, t] = find(x, y), a = T[i], b = T[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return [(t * L < 0.01 ? i : (1 - t) * L < 0.01 ? i + 1 : i + t) % n, d];     // snap to a corner that is almost there
+  };
+  const sure = [], us = ring.map((p, i) => {
+    const t = turn(ring, i);
+    if (t.k > 0.02) { const c = nearest(p[0] + inset * (t.n1[0] + t.n2[0]) / t.k, p[1] + inset * (t.n1[1] + t.n2[1]) / t.k); if (c[1] < 0.005 ** 2) { sure.push(i); return c[0]; } }
+    return nearest(p[0], p[1])[0];
+  });
+  // Going around from a point that surely has its corner, keep the most points that follow each other; the few that
+  // jumped (to the far side of something thin) wait at the one before them.
+  const m = us.length, s0 = sure.length ? sure[0] : 0, w = us.map((_, i) => ((us[(s0 + i) % m] - us[s0]) % n + n) % n);
+  const ends = [], prev = new Array(m).fill(-1), keep = new Array(m).fill(false);
+  for (let i = 0; i < m; i++) {
+    let a = 0, b = ends.length; while (a < b) { const c = (a + b) >> 1; if (w[ends[c]] <= w[i]) a = c + 1; else b = c; }
+    if (a) prev[i] = ends[a - 1]; ends[a] = i;
+  }
+  for (let i = ends[ends.length - 1]; i >= 0; i = prev[i]) keep[i] = true;
+  const out = new Array(m); let last = 0;
+  const len = i => Math.hypot(T[(i + 1) % n][0] - T[i % n][0], T[(i + 1) % n][1] - T[i % n][1]);
+  for (let i = 0; i < m; i++) {
+    const near = Math.floor(last + us[s0]) === Math.floor(w[i] + us[s0]) && (w[i] - last) * len(Math.floor(last + us[s0])) < 0.01;
+    if (keep[i] && w[i] > last && !near) last = w[i];
+    out[i] = last + us[s0];
+  }
+  return { us: out, from: s0 };
+}
+// Walls for a bevel that leaves out the thin places: each layer keeps its exact outline, and the strip between two
+// layers is sewn triangle by triangle, however many points each one has.
+function sewLayers(P, layers) {
+  const at = layers.map(L => L.inset ? null : P), tris = [], insets = new Map();
+  for (const L of layers.slice().sort((a, b) => b.inset - a.inset)) if (L.inset && !insets.has(L.inset)) {      // widest first: it fails soonest
+    const q = bridgedInset(P, L.inset); if (!q) return null;
+    const outer = q.find(p => C.Clipper.Orientation(p)), holes = q.filter(p => p !== outer).map(fromC), mine = [fromC(outer)];
+    for (const h of P.slice(1)) {               // the opening around each opening
+      const pt = toC([h[0]])[0], k = holes.findIndex(o => C.Clipper.PointInPolygon(pt, toC(o)) !== 0); if (k < 0) return null;
+      mine.push(holes.splice(k, 1)[0]);
+    }
+    insets.set(L.inset, mine);
+  }
+  const lo = layers.findIndex(L => !L.inset); let hi = lo; while (hi + 1 < layers.length && !layers[hi + 1].inset) hi++;
+  if (lo < 0) return null;
+  const outline = l => insets.get(layers[l].inset), beside = [lo - 1, hi + 1].filter(l => l >= 0 && l < layers.length).flatMap(l => outline(l).map(toC));
+  const start = matchPoints(P, beside); for (let l = lo; l <= hi; l++) at[l] = start;
+  const tri = (a, la, b, lb, c, lc, flip) => flip ? tris.push([a, layers[la].z, c, layers[lc].z, b, layers[lb].z]) : tris.push([a, layers[la].z, b, layers[lb].z, c, layers[lc].z]);
+  for (let l = lo; l < hi; l++) for (const r of start) r.forEach((p, i) => { const q = r[(i + 1) % r.length]; tri(p, l, q, l, q, l + 1); tri(p, l, q, l + 1, p, l + 1); });
+  const sew = (l, m, flip) => {                 // from layer l to the narrower layer m
+    const step = layers[m].inset - layers[l].inset, next = m + (m - l);
+    if (step <= 0) return false;
+    const T = next >= 0 && next < layers.length ? matchPoints(outline(m), outline(next).map(toC)) : outline(m);
+    let fold = 0; const seen = ([a, , b, , c]) => ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2 * (flip ? -1 : 1);
+    at[m] = at[l].map((r0, ri) => {
+      const t = T[ri], n = t.length, { us, from } = landing(r0, t, step), r = [...r0.slice(from), ...r0.slice(0, from)], out = [], first = tris.length;
+      const pt = u => { const i = Math.floor(u), f = u - i, a = t[i % n], b = t[(i + 1) % n]; return f ? [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])] : a; };
+      const pts = us.map(pt), far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+      r.forEach((p, i) => {
+        const j = (i + 1) % r.length, q = r[j], u1 = j ? us[j] : us[0] + n, path = [pts[i]];
+        for (let k = Math.floor(us[i]) + 1; k < u1; k++) path.push(t[k % n]);
+        if (u1 > us[i]) path.push(j ? pts[j] : pts[0]);
+        let k = 0; while (k + 1 < path.length && far(path[k + 1], p) <= far(path[k + 1], q)) { tri(p, l, path[k + 1], m, path[k], m, flip); k++; }
+        tri(p, l, q, l, path[k], m, flip);
+        for (; k + 1 < path.length; k++) tri(q, l, path[k + 1], m, path[k], m, flip);
+        out.push(...path.slice(0, -1));
+      });
+      for (let k = first; k < tris.length; k++) fold = Math.min(fold, seen(tris[k]));
+      return out;
+    });
+    return fold > -0.06;                        // mm²: a bigger wall facing the wrong way was sewn across to another side
+  };
+  for (let l = hi; l + 1 < layers.length; l++) if (!sew(l, l + 1, false)) return null;
+  for (let l = lo; l > 0; l--) if (!sew(l, l - 1, true)) return null;
+  return { tris, bottom: at[0], top: at[layers.length - 1] };
+}
+function extrudeShape(shape, layers, bridge) {       // → { pos, ok }
+  const pos = [], sewn = bridge ? sewLayers([shape.outer, ...shape.holes], layers) : null; let rings = [shape.outer, ...shape.holes];
+  if (bridge && !sewn) return { pos, ok: false };
+  rings = rings.map(splitSlits); const cache = new Map([[0, rings]]);
+  if (!sewn) for (const L of layers) if (!cache.has(L.inset)) { const r = insetRings(rings, L.inset); if (!r) return { pos, ok: false }; cache.set(L.inset, r); }
   // A fixed ±0.00001 mm nudge per point keeps the cap triangulator from bridging through aligned holes.
   // It depends only on the point itself, so corners the bevel collapsed stay one exact point.
   const jit = (x, y, salt) => { const s = Math.sin(x * 12.9898 + y * 78.233 + salt) * 43758.5453; return (s - Math.floor(s) - 0.5) * 2e-5; };
-  const ringLayers = rings.map((_, ri) => layers.map(L => cache.get(L.inset)[ri].map(p => [p[0] + jit(p[0], p[1], 0.1), p[1] + jit(p[0], p[1], 7.3), L.z])));
+  const nudge = (p, z) => [p[0] + jit(p[0], p[1], 0.1), p[1] + jit(p[0], p[1], 7.3), z];
+  const ringLayers = sewn ? sewn.bottom.map((q, ri) => [q.map(p => nudge(p, layers[0].z)), sewn.top[ri].map(p => nudge(p, layers[layers.length - 1].z))])
+    : rings.map((_, ri) => layers.map(L => cache.get(L.inset)[ri].map(p => nudge(p, L.z))));
   const same = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
   const push = (a, b, c) => { if (same(a, b) || same(b, c) || same(a, c)) return; pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]); };
-  for (const RL of ringLayers) for (let l = 0; l < RL.length - 1; l++) {
+  if (sewn) for (const [a, za, b, zb, c, zc] of sewn.tris) push(nudge(a, za), nudge(b, zb), nudge(c, zc));
+  else for (const RL of ringLayers) for (let l = 0; l < RL.length - 1; l++) {
     const P = RL[l], Q = RL[l + 1], n = P.length;
     for (let i = 0; i < n; i++) { const j = (i + 1) % n; push(P[i], P[j], Q[j]); push(P[i], Q[j], Q[i]); }
   }
@@ -619,12 +806,15 @@ function extrudeShape(shape, layers) {       // → { pos, ok }
   return { pos, ok: ok1 && ok2 };
 }
 // Thin parts cannot take the full bevel: narrow it on that piece until it fits, down to a straight edge.
-function solid(shape, H, prof, wTop, wBot, h, segs, sink = 0) {
+function solid(shape, H, prof, wTop, wBot, h, segs, sink = 0, flat = 0) {     // flat: how much of the top must stay flat
   let r = null;
+  const foot = flat ? [shape.outer, ...shape.holes].map(toC) : null, need = flat && areaC(foot) * flat;
   for (const f of [1, 0.75, 0.5, 0.3, 0.15, 0]) {
+    if (flat && f && wTop > 0 && areaC(grow(foot, -wTop * f)) < need) continue;
     const L = makeLayers(H, prof, wTop * f, wBot * f, h, segs);
     if (sink) L.unshift({ z: -sink, inset: 0 });
     r = extrudeShape(shape, L);
+    if (!r.ok && (f === 1 || f === 0.5)) { const q = extrudeShape(shape, L, true); if (q.ok) return { pos: q.pos, reduced: f < 1 }; }
     if (r.ok || f === 0) return { pos: r.pos, reduced: f < 1 };
   }
 }
@@ -651,19 +841,39 @@ function outlines() {                          // every shape in mm, centred, y 
   });
 }
 function visibleRegions(O) {                   // what is left of each shape after the ones on top are cut out of it
-  const key = O.key + '|' + S.gap + '|' + A.shapes.map(s => s.role === 'hole' ? 'h' + holeLedge() : isCut(s) ? 'c' : s.role[0]).join('');
+  const key = O.key + '|' + S.gap + S.whole + '|' + A.shapes.map(s => s.role === 'hole' ? 'h' + holeLedge() : isCut(s) ? 'c' : s.role[0]).join('');
   return cached('vis', key, () => {
     const n = A.shapes.length, gap = Math.max(0, S.gap);
     const cutter = A.shapes.map((s, i) => s.role === 'off' || s.role === 'base' ? null : s.role === 'hole' ? grow(O.paths[i], holeLedge()) : isCut(s) || !gap ? O.paths[i] : grow(O.paths[i], gap));
-    return A.shapes.map((s, i) => {
+    const small = new Set(), tight = [], nears = [], core = [], out = A.shapes.map((s, i) => {
       if (s.role !== 'raise' || isCut(s)) return null;
       // Without a gap, neighbours overlap by a hair so they fuse instead of sharing an exact wall.
       let p = gap ? O.paths[i] : grow(O.paths[i], 0.01, C.JoinType.jtMiter);
-      const over = [];
-      for (let j = i + 1; j < n; j++) if (cutter[j] && bbHit(O.bbs[i], O.bbs[j], Math.max(gap, holeLedge()) * CS + 20)) over.push(...cutter[j]);
+      const over = [], near = [];
+      for (let j = i + 1; j < n; j++) if (cutter[j] && bbHit(O.bbs[i], O.bbs[j], Math.max(gap, holeLedge()) * CS + 20)) { over.push(...cutter[j]); near.push(j); }
       p = over.length ? clip(p, over, C.ClipType.ctDifference) : union(p);
-      return p;
+      nears[i] = near; return p;
     });
+    if (gap && S.whole) {                       // first the details the gap would destroy, then the ones that belong with them
+      const first = out.map((p, i) => p && nears[i].length ? keepDetails(i, p, 0.3) : p), seed = core.slice();
+      first.forEach((p, i) => { out[i] = p && p === out[i] && nears[i].length && seed.length ? keepDetails(i, p, 0.5, seed) : p; });
+    }
+    out.small = small;
+    return out;
+    // A detail too small for the gap (nothing wider than twice r mm would be left of it) touches its neighbours instead.
+    function keepDetails(i, p, r, beside) {
+      const near = nears[i];
+      const cuts = near.flatMap(j => A.shapes[j].role === 'hole' || isCut(A.shapes[j]) ? cutter[j] : tight[j] ||= grow(O.paths[j], -0.01));
+      const parts = treeToShapes(union(clip(grow(O.paths[i], 0.01, C.JoinType.jtMiter), cuts, C.ClipType.ctDifference), true));
+      let found = false; const res = [];
+      for (const t of parts) {
+        const all = [toC(t.outer), ...t.holes.map(toC)], left = clip(p, all, C.ClipType.ctIntersection), area = C.Clipper.Area(all[0]) / CS ** 2;
+        if (Math.abs(area) < 0.05 || areaC(left) > 0.75 * areaC(all) || grow(left, -r).length || (beside && !clip(grow(all, 0.03), beside, C.ClipType.ctIntersection).length)) { res.push(...left); continue; }
+        found = true; res.push(...all); core.push(...all); small.add(i);
+        for (const j of near) if (!small.has(j) && clip(grow(O.paths[j], 0.03), all, C.ClipType.ctIntersection).length) small.add(j);
+      }
+      return found ? union(res) : p;
+    }
   });
 }
 // Rounded corners between two straight sides: a radius for each, and the outline with those corners made square.
@@ -771,12 +981,12 @@ function buildGeometry() {
   }
   const pieces = A.shapes.map((s, i) => {
     const reg = regions[i]; if (!reg) return null;
-    const c = s.cache, bv = bevOf(s), bevelKey = [bv.prof, bv.bw, bv.bh, bv.segs].join();
+    const c = s.cache, bv = bevOf(s), flat = vis.small.has(i) ? 0.5 : 0, bevelKey = [bv.prof, bv.bw, bv.bh, bv.segs, flat].join();
     if (c && c.reg === reg && c.h === s.h && c.key === bevelKey) { if (c.val.reduced) notes.reduced.push(s.name); return c.val; }
-    const shapes = treeToShapes(union(reg, true)).filter(t => areaC([toC(t.outer), ...t.holes.map(toC)]) > 0.02).map(dropCrumbs).map(orientShape).filter(Boolean);
+    const shapes = c && c.reg === reg ? c.val.shapes : treeToShapes(union(cutHairs(reg), true)).filter(t => areaC([toC(t.outer), ...t.holes.map(toC)]) > 0.02).map(dropCrumbs).map(orientShape).filter(Boolean);
     const pos = []; let reduced = false;
-    for (const sh of shapes) { const r = solid(sh, s.h, bv.prof, bv.bw, 0, bv.bh, bv.segs); for (const v of r.pos) pos.push(v); reduced ||= r.reduced; }
-    const val = { shapes, pos: new Float32Array(pos), reduced };
+    for (const sh of shapes) { const r = solid(sh, s.h, bv.prof, bv.bw, 0, bv.bh, bv.segs, 0, flat); for (const v of r.pos) pos.push(v); reduced ||= r.reduced; }
+    const val = { shapes, pos: new Float32Array(pos), reduced, flat };
     s.cache = { reg, h: s.h, key: bevelKey, val };
     if (reduced) notes.reduced.push(s.name);
     return val;
@@ -1224,6 +1434,7 @@ for (const [sec, key, label, lo, hi, step, unit, min, tip] of FIELDS) {
   for (const id of [key, key + '-r']) $(id).addEventListener('input', e => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= min) setField(key, v); });
   $(key).addEventListener('blur', () => syncSettings());
 }
+$('s-art').insertAdjacentHTML('beforeend', '<label class="check" title="Details too small for the gap, like the parts of an eye, touch each other instead of being eaten away by it"><input type="checkbox" id="whole"> Keep small details whole</label>');
 $('s-base').insertAdjacentHTML('beforeend', '<label class="check" title="Off: openings in the artwork go through the base too"><input type="checkbox" id="fill"> Fill openings in the base</label>');
 function setField(key, v) {
   pushUndo('s' + key);
@@ -1241,12 +1452,12 @@ function syncSettings() {
     put($(key), v); put(r, v);
   }
   for (const s of document.querySelectorAll('.seg[data-key]')) for (const b of s.children) b.setAttribute('aria-pressed', b.dataset.v === S[s.dataset.key]);
-  $('fill').checked = S.fill; $('tab').checked = S.tab; put($('baseColor'), S.baseColor); $('printer').value = BAMBU[S.printer] ? S.printer : 'A1';
+  $('fill').checked = S.fill; $('whole').checked = S.whole; $('tab').checked = S.tab; put($('baseColor'), S.baseColor); $('printer').value = BAMBU[S.printer] ? S.printer : 'A1';
   for (const [k, on] of [['bbw', S.bprof !== 'none'], ['bbh', S.bprof !== 'none'], ['bsegs', S.bprof === 'round' || S.bprof === 'cove'], ['bw', S.prof !== 'none'], ['bh', S.prof !== 'none'], ['segs', S.prof === 'round' || S.prof === 'cove'], ['hole', S.tab], ['rim', S.tab], ['tx', S.tab], ['ty', S.tab]]) document.querySelector(`[data-f=${k}]`).classList.toggle('off', !on);
   document.querySelector('[data-key=bsides]').classList.toggle('off', S.bprof === 'none');
 }
 for (const s of document.querySelectorAll('.seg[data-key]')) s.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; pushUndo('seg' + performance.now()); S[s.dataset.key] = b.dataset.v; syncSettings(); rebuild(); });
-for (const k of ['fill', 'tab']) $(k).addEventListener('change', e => { pushUndo(k); S[k] = e.target.checked; rebuild(); });
+for (const k of ['fill', 'tab', 'whole']) $(k).addEventListener('change', e => { pushUndo(k); S[k] = e.target.checked; rebuild(); });
 $('printer').addEventListener('change', e => { S.printer = e.target.value; dirty = true; });
 $('baseColor').addEventListener('input', e => { pushUndo('basecolor'); S.baseColor = e.target.value; if (G) drawModel(); });
 $('tab-auto').addEventListener('click', () => { pushUndo('auto'); S.tx = S.ty = null; rebuild(); });
@@ -1312,7 +1523,7 @@ async function openProject(file) {
   if (!d || d.app !== PROJECT_APP || !d.svg) { say('That file is not an SVG Keychain Layers project.', true); return; }
   if (!loadSVG(d.svg, d.name + '.svg')) return;
   if (!Array.isArray(d.shapes) || d.shapes.length !== A.shapes.length) { say('The artwork opened, but its saved heights and groups did not match it.', true); return; }
-  refit = true; restore(JSON.stringify({ S: { corner: null, ...d.S }, shapes: d.shapes, groups: d.groups, nextG: d.nextG })); undoS = []; dirty = false;
+  refit = true; restore(JSON.stringify({ S: { corner: null, whole: false, ...d.S }, shapes: d.shapes, groups: d.groups, nextG: d.nextG })); undoS = []; dirty = false;
   say(`Opened ${file.name}.`);
 }
 const slug = s => (s || 'keychain').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'keychain';
@@ -1405,7 +1616,7 @@ function fuse(M, soups) {                       // union of closed solids → on
 }
 function pieceSoups(i, z0, sink) {              // one closed solid per separate part of a shape
   const p = G.pieces[i], bv = bevOf(A.shapes[i]); if (!p || !p.pos.length) return [];
-  return p.shapes.map(sh => { const pos = solid(sh, A.shapes[i].h, bv.prof, bv.bw, 0, bv.bh, bv.segs, sink).pos; for (let k = 2; k < pos.length; k += 3) pos[k] += z0; pos.label = A.shapes[i].name; return pos; });
+  return p.shapes.map(sh => { const pos = solid(sh, A.shapes[i].h, bv.prof, bv.bw, 0, bv.bh, bv.segs, sink, p.flat).pos; for (let k = 2; k < pos.length; k += 3) pos[k] += z0; pos.label = A.shapes[i].name; return pos; });
 }
 async function buildWhole() {
   const M = await manifoldReady; rebuildNow();
@@ -1562,7 +1773,7 @@ for (const by of ['color', 'group']) $('ex-' + by).addEventListener('click', () 
   say(bad.length ? `${name} saved, but these are not fully closed: ${bad.map(p => p.name).join(', ')}.` : `${name} saved with ${parts.length} STL files, all watertight.`, bad.length > 0);
 }));
 
-window.__kc = { S, A, sel, G: () => G, loadSVG, rebuildNow, buildWhole, buildParts, build3MF, to3MF, checkMesh, toSTL, zip, camera, membersOf, renderList, meshes, takePicture };
+window.__kc = { S, A, sel, G: () => G, loadSVG, rebuildNow, buildWhole, buildParts, build3MF, to3MF, checkMesh, toSTL, zip, camera, membersOf, renderList, meshes, takePicture, geo: { necks, shortNecks, grow, clip, toC, fromC, areaC, bridgedInset, matchPoints, insetRings, splitSlits, extrudeShape, makeLayers } };
 syncSettings();
 loadSVG(SAMPLE, 'sample.svg');
 </script>
