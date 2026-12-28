@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>3D YEEHAW HQ</title>
-  <link rel="stylesheet" href="css/style.css?v=2026-11-08b">
+  <link rel="stylesheet" href="css/style.css?v=2026-12-28a">
   <script>
     (function() {
       try {
@@ -43,6 +43,7 @@
       <button class="view-btn" data-view="events" onclick="switchView('events')">Events</button>
       <button class="view-btn" data-view="estimator" onclick="switchView('estimator')">Estimator</button>
       <button class="view-btn" data-view="papel" onclick="switchView('papel')">Papel Picado</button>
+      <button class="view-btn" data-view="layers" onclick="switchView('layers')">Keychain Layers</button>
     </div>
     <div class="header-right">
       <div class="display-toggle">
@@ -203,6 +204,10 @@
 
     <div id="papel-view" class="hidden">
       <iframe id="papel-frame" title="Papel Picado Keychain Studio" allow="clipboard-read; clipboard-write"></iframe>
+    </div>
+
+    <div id="layers-view" class="hidden">
+      <iframe id="layers-frame" title="SVG Keychain Layers" allow="clipboard-read; clipboard-write"></iframe>
     </div>
 
   </main>
@@ -449,6 +454,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.2/Sortable.min.js"></script>
 <script src="js/config.js?v=2026-11-08b"></script>
 <script src="js/sheets.js?v=2026-11-08b"></script>
-<script src="js/app.js?v=2026-11-08b"></script>
+<script src="js/app.js?v=2026-12-28a"></script>
 </body>
 </html>

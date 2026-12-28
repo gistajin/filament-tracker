@@ -1,0 +1,1306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SVG Keychain Layers</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Left: settings. Middle: 3D view. Right: shapes and groups. Nothing in the layout moves when the selection changes. */
+:root {
+  --bg: #1a1416; --panel: #221a1d; --raise: #2c2226; --line: #40333a;
+  --fg: #f0e7e4; --muted: #ab9a9c; --accent: #e8a93a; --accent-ink: #221504;
+  --warn: #f0c35a; --bad: #f08a78; --grid: #35292e; --sel: #35b6ff;
+  --font-ui: "Archivo", "Segoe UI", system-ui, sans-serif;
+  --font-num: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) { :root {
+  --bg: #f1eae5; --panel: #fbf8f6; --raise: #ffffff; --line: #ded2cc;
+  --fg: #2a171c; --muted: #75615f; --accent: #6d1730; --accent-ink: #fff6f0;
+  --warn: #8a5f00; --bad: #b3341f; --grid: #dfd3cc; --sel: #0077d4; color-scheme: light; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.45 var(--font-ui); }
+.app { display: grid; grid-template-columns: 310px minmax(0, 1fr) 310px; height: 100%; }
+aside { background: var(--panel); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#left { border-right: 1px solid var(--line); }
+#right { border-left: 1px solid var(--line); }
+.head { padding: 14px 16px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.head h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+.fname { font: 12px var(--font-num); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 17px; }
+.btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.scroll { overflow-y: auto; flex: 1; min-height: 0; padding: 4px 16px 16px; scrollbar-gutter: stable; }
+section { display: flex; flex-direction: column; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+section:last-child { border-bottom: 0; }
+h2 { margin: 0; font-size: 13px; font-weight: 700; }
+.h2row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 26px; }
+.field { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; }
+.field .num { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.field .num span { width: 20px; }
+.field input[type=range] { grid-column: 1 / -1; }
+input[type=number], input[type=text], select { background: var(--raise); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; font: 13px var(--font-ui); min-width: 0; }
+input[type=number] { width: 70px; font-family: var(--font-num); text-align: right; }
+input[type=range] { width: 100%; margin: 0; accent-color: var(--accent); }
+input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+input[type=color] { width: 38px; height: 28px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--raise); cursor: pointer; }
+.check { display: flex; gap: 9px; align-items: center; cursor: pointer; }
+button { font: 500 13px var(--font-ui); color: var(--fg); background: var(--raise); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--raise); }
+.seg button { border: 0; border-radius: 0; border-right: 1px solid var(--line); background: transparent; padding: 6px 8px; }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; padding: 10px; }
+.primary:hover { filter: brightness(1.08); border-color: var(--accent); }
+.foot { padding: 12px 16px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.status { font-size: 12px; color: var(--muted); height: 52px; overflow: hidden; }
+.status.bad { color: var(--bad); }
+.off { opacity: .42; pointer-events: none; }
+main { position: relative; min-width: 0; min-height: 0; }
+#view { position: absolute; inset: 0; touch-action: none; }
+#view canvas { display: block; }
+.app.over main::after { content: "Drop the SVG or project here"; position: absolute; inset: 12px; border: 2px dashed var(--accent); border-radius: 12px; display: grid; place-items: center; font-size: 18px; background: color-mix(in srgb, var(--bg) 75%, transparent); pointer-events: none; }
+.tools { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; pointer-events: none; }
+.tools > * { pointer-events: auto; }
+.tools .lbl { font-size: 12px; color: var(--muted); pointer-events: none; }
+.sp { flex: 1; pointer-events: none !important; }
+.hud { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap-reverse; gap: 6px 8px; pointer-events: none; }
+.chip { font: 12px var(--font-num); background: color-mix(in srgb, var(--panel) 90%, transparent); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; }
+.chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
+.info { position: relative; }
+.info > button { width: 30px; height: 30px; padding: 0; border-radius: 50%; font: italic 600 14px Georgia, serif; }
+.pop { display: none; position: absolute; right: 0; top: 100%; z-index: 20; width: 350px; max-height: 75vh; overflow-y: auto; background: var(--raise); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; box-shadow: 0 8px 28px rgba(0,0,0,.35); font-size: 12.5px; }
+.info:hover .pop, .info:focus-within .pop { display: block; }
+.pop h3 { margin: 10px 0 4px; font-size: 12.5px; }
+.pop h3:first-child { margin-top: 0; }
+.pop dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; }
+.pop dt { font: 500 12px var(--font-num); white-space: nowrap; }
+.pop dd { margin: 0; }
+.pop p { margin: 4px 0 0; }
+#sel { padding: 12px 16px 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+#sel-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.two { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+.two input[type=text], .two select { width: 100%; }
+.listhead { padding: 10px 16px 6px; }
+#list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 14px; scrollbar-gutter: stable; }
+.r { display: grid; grid-template-columns: 20px 14px minmax(0, 1fr) auto 62px; gap: 7px; align-items: center; padding: 3px 6px 3px 4px; border-radius: 6px; cursor: pointer; user-select: none; border: 1px solid transparent; }
+.r:hover { background: var(--raise); }
+.r.on { background: color-mix(in srgb, var(--sel) 17%, transparent); border-color: color-mix(in srgb, var(--sel) 60%, transparent); }
+.r.part { border-color: color-mix(in srgb, var(--sel) 45%, transparent); }
+.r.kid { margin-left: 18px; }
+.r .tw { padding: 0; width: 20px; height: 22px; border: 0; background: none; color: var(--muted); }
+.r .sw { width: 14px; height: 14px; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent); }
+.r .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r.g .nm { font-weight: 600; }
+.r .bd { font: 11px var(--font-num); color: var(--muted); }
+.r input[type=number] { width: 62px; padding: 3px 5px; font-size: 12px; }
+#sel-color { width: 38px; height: 28px; padding: 0; box-shadow: inset 0 0 0 3px var(--raise); }
+#cpop { position: fixed; z-index: 30; width: 230px; background: var(--raise); border: 1px solid var(--line); border-radius: 10px; padding: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.35); }
+#cpop h3 { margin: 0 4px 6px; font-size: 12.5px; }
+#cpop-list { max-height: 260px; overflow-y: auto; }
+#cpop-list button { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 9px; align-items: center; width: 100%; padding: 4px; border-color: transparent; background: none; text-align: left; }
+#cpop-list button:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+#cpop-list button[aria-current="true"] { border-color: var(--sel); }
+#cpop-list i { width: 22px; height: 22px; border-radius: 5px; border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent); }
+#cpop-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cpop-list small { color: var(--muted); font: 11px var(--font-num); }
+.cother { display: flex; gap: 9px; align-items: center; margin-top: 8px; padding: 8px 4px 0; border-top: 1px solid var(--line); cursor: pointer; }
+.r .sw:hover { outline: 2px solid var(--sel); outline-offset: 1px; }
+.r.dim .nm, .r.dim .sw { opacity: .45; }
+@media (max-width: 980px) { .app { grid-template-columns: 270px minmax(0, 1fr) 270px; } }
+@media (max-width: 760px) { html, body { height: auto; } .app { grid-template-columns: 1fr; height: auto; } main { height: 65vh; order: -1; } #left, #right { border: 0; } #list { max-height: 50vh; } }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/clipper-lib@6.4.2/clipper.js"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div class="app" id="app">
+  <aside id="left">
+    <div class="head">
+      <h1>SVG Keychain Layers</h1>
+      <div class="fname" id="fname">–</div>
+      <button class="primary" id="pick">Open SVG…</button>
+      <div class="btns">
+        <button id="proj-open">Open project…</button>
+        <button id="proj-save">Save project</button>
+      </div>
+      <input type="file" id="file" accept=".svg,image/svg+xml" hidden>
+      <input type="file" id="proj-file" accept=".json,application/json" hidden>
+    </div>
+    <div class="scroll">
+      <section id="s-art"><h2>Artwork</h2></section>
+      <section id="s-base">
+        <div class="h2row"><h2>Base</h2><input type="color" id="baseColor" title="Base color" aria-label="Base color"></div>
+      </section>
+      <section id="s-bb"><h2>Base bevel</h2>
+        <div class="seg" data-key="bprof"><button data-v="round">Round</button><button data-v="chamfer">Chamfer</button><button data-v="cove">Cove</button><button data-v="none">None</button></div>
+        <div class="seg" data-key="bsides"><button data-v="top">Top</button><button data-v="both">Both</button><button data-v="bottom">Bottom</button></div>
+      </section>
+      <section id="s-rb"><h2>Raised shapes bevel</h2>
+        <div class="seg" data-key="prof"><button data-v="round">Round</button><button data-v="chamfer">Chamfer</button><button data-v="cove">Cove</button><button data-v="none">None</button></div>
+      </section>
+      <section id="s-tab">
+        <div class="h2row"><label class="check"><input type="checkbox" id="tab"><h2>Ring tab</h2></label><button id="tab-auto" title="Put the tab back at the top, above the balance point, so the keychain hangs straight">Auto place</button></div>
+      </section>
+    </div>
+    <div class="foot">
+      <button class="primary" id="ex-all">Download STL</button>
+      <div class="btns">
+        <button id="ex-color" title="A zip with the base and one STL for each color, all lined up">STL per color</button>
+        <button id="ex-group" title="A zip with the base and one STL for each group, all lined up">STL per group</button>
+      </div>
+      <div class="status" id="status" role="status"></div>
+    </div>
+  </aside>
+  <main>
+    <div id="view"></div>
+    <div class="tools">
+      <span class="lbl">A click picks</span>
+      <div class="seg" id="pickmode"><button data-v="group" aria-pressed="true">Group</button><button data-v="shape" aria-pressed="false">One shape</button></div>
+      <span class="sp"></span>
+      <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+      <button id="top">Top view</button>
+      <button id="fit">Fit view</button>
+      <div class="info"><button aria-label="Help and shortcuts">i</button>
+        <div class="pop">
+          <h3>Select</h3>
+          <dl>
+            <dt>Click</dt><dd>Pick a group or one shape, in the 3D view or the list</dd>
+            <dt>Shift+click</dt><dd>Add or remove from the selection</dd>
+            <dt>Alt+click</dt><dd>Pick the other way: one shape instead of its group</dd>
+            <dt>Empty space</dt><dd>Clear the selection (Esc too)</dd>
+            <dt>Ctrl+A</dt><dd>Select everything</dd>
+          </dl>
+          <h3>Edit</h3>
+          <dl>
+            <dt>Ctrl+G</dt><dd>Group the selected shapes</dd>
+            <dt>Ctrl+Shift+G</dt><dd>Ungroup them</dd>
+            <dt>Ctrl+Z / Ctrl+Y</dt><dd>Undo / redo</dd>
+            <dt>Ctrl+S</dt><dd>Save the project</dd>
+            <dt>Color square</dt><dd>Pick a color already in use to move the shape into that group, or choose any other color</dd>
+            <dt>Drag the tab</dt><dd>Move the ring tab around the base</dd>
+          </dl>
+          <h3>View</h3>
+          <dl><dt>Drag</dt><dd>Turn</dd><dt>Right-drag</dt><dd>Move</dd><dt>Wheel</dt><dd>Zoom</dd></dl>
+          <h3>What a shape can be</h3>
+          <dl>
+            <dt>Raised</dt><dd>Sits on the base at its own height</dd>
+            <dt>Cut-out</dt><dd>Opens the shapes under it so the base shows</dd>
+            <dt>Base outline</dt><dd>Not raised; only adds to the outline of the base</dd>
+            <dt>Ignored</dt><dd>Left out completely</dd>
+          </dl>
+          <h3>Printing in several colors</h3>
+          <p>Unzip “STL per color”, open all the files together in the slicer, and answer Yes when it asks to load them as one object with several parts.</p>
+        </div>
+      </div>
+    </div>
+    <div class="hud"><span class="chip" id="dims">–</span><span class="chip warn" id="warn" hidden></span></div>
+  </main>
+  <aside id="right">
+    <div id="sel">
+      <h2 id="sel-title">Nothing selected</h2>
+      <div id="sel-body" style="display:flex;flex-direction:column;gap:10px">
+        <div class="field"><label for="sel-h">Height above base</label><div class="num"><input type="number" id="sel-h" step="0.1" min="0"><span>mm</span></div><input type="range" id="sel-h-r" min="0" max="5" step="0.1" aria-label="Height above base"></div>
+        <div class="two"><input type="text" id="sel-name" aria-label="Name" placeholder="Name"><button id="sel-color" title="Color" aria-label="Color" aria-haspopup="true"></button></div>
+        <select id="sel-role" aria-label="What the shape is"><option value="" hidden>Mixed</option><option value="raise">Raised</option><option value="cut">Cut-out (base shows)</option><option value="base">Base outline only</option><option value="off">Ignored</option></select>
+        <div class="btns"><button id="grp">Group</button><button id="ungrp">Ungroup</button></div>
+      </div>
+    </div>
+    <div class="listhead h2row"><h2>Shapes</h2><button id="bycolor" title="Throw away the current groups and make one per color">Group by color</button></div>
+    <div id="list"></div>
+  </aside>
+</div>
+
+<div id="cpop" role="dialog" aria-label="Choose a color" hidden>
+  <h3>Colors in this keychain</h3>
+  <div id="cpop-list"></div>
+  <label class="cother"><input type="color" id="cpick"> Another color…</label>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+
+// Solid union for the exported files. Loaded in the background; only the export buttons need it.
+const manifoldReady = import('https://cdn.jsdelivr.net/npm/manifold-3d@3.2.1/manifold.js').then(m => m.default()).then(w => { w.setup(); return w; });
+manifoldReady.catch(() => {});
+
+const $ = id => document.getElementById(id);
+const TAU = Math.PI * 2;
+const C = ClipperLib;
+
+const SAMPLE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260">
+  <style>.feather{fill:#6b9a3c}.gold{fill:#e3a72f}.cream{fill:#f3e3bd}.clay{fill:#c9552f}</style>
+  <g class="feathers">
+    <path id="Feather-1" class="feather" transform="rotate(-78 200 220)" d="M181 130C172 70 180 24 200 24C220 24 228 70 219 130L208 205L192 205Z"/>
+    <path id="Feather-2" class="feather" transform="rotate(-52 200 220)" d="M181 130C172 66 180 18 200 18C220 18 228 66 219 130L208 205L192 205Z"/>
+    <path id="Feather-3" class="feather" transform="rotate(-26 200 220)" d="M181 130C172 62 180 12 200 12C220 12 228 62 219 130L208 205L192 205Z"/>
+    <path id="Feather-7" class="feather" transform="rotate(78 200 220)" d="M181 130C172 70 180 24 200 24C220 24 228 70 219 130L208 205L192 205Z"/>
+    <path id="Feather-6" class="feather" transform="rotate(52 200 220)" d="M181 130C172 66 180 18 200 18C220 18 228 66 219 130L208 205L192 205Z"/>
+    <path id="Feather-5" class="feather" transform="rotate(26 200 220)" d="M181 130C172 62 180 12 200 12C220 12 228 62 219 130L208 205L192 205Z"/>
+    <path id="Feather-4" class="feather" d="M181 130C172 60 180 8 200 8C220 8 228 60 219 130L208 205L192 205Z"/>
+  </g>
+  <path id="Gold-band" class="gold" d="M96 228A104 104 0 0 1 304 228Z"/>
+  <path id="Cream-band" class="cream" d="M124 228A76 76 0 0 1 276 228Z"/>
+  <path id="Sun" class="clay" d="M148 228A52 52 0 0 1 252 228Z"/>
+  <path id="Sun-center" class="cream" d="M174 228A26 26 0 0 1 226 228Z"/>
+  <circle id="Bead-left" class="clay" cx="135" cy="146" r="11"/>
+  <circle id="Bead-right" class="clay" cx="265" cy="146" r="11"/>
+  <path id="Diamond" class="gold" d="M200 42L212 64L200 86L188 64Z"/>
+</svg>`;
+
+/* ======================================================================
+   State
+   ====================================================================== */
+const S = {
+  size: 45, gap: 0.4,
+  baseH: 2, margin: 2, notch: 1, fill: true, baseColor: '#5c1226',
+  bprof: 'round', bbw: 0.3, bbh: 0.3, bsegs: 1, bsides: 'both',
+  prof: 'round', bw: 0.3, bh: 0.3, segs: 1,
+  tab: true, hole: 4, rim: 2.5, tx: null, ty: null,      // tx/ty null = placed automatically
+};
+const A = { svg: '', name: 'sample', version: 0, shapes: [], groups: {}, nextG: 1 };
+const sel = new Set(), openGroups = new Set();
+let pickMode = 'group', dirty = false;
+
+/* ======================================================================
+   2D polygons (Clipper, integer micrometres). Copied from Papel Picado Keychain Studio.
+   ====================================================================== */
+const CS = 1000;
+const toC = poly => poly.map(([x, y]) => ({ X: Math.round(x * CS), Y: Math.round(y * CS) }));
+const fromC = path => path.map(p => [p.X / CS, p.Y / CS]);
+function clip(subj, clipPaths, type, asTree = false, fill = C.PolyFillType.pftNonZero) {
+  const c = new C.Clipper();
+  c.StrictlySimple = true;   // results get extruded: no self-touching outlines
+  c.AddPaths(subj, C.PolyType.ptSubject, true);
+  if (clipPaths && clipPaths.length) c.AddPaths(clipPaths, C.PolyType.ptClip, true);
+  const out = asTree ? new C.PolyTree() : new C.Paths();
+  c.Execute(type, out, fill, C.PolyFillType.pftNonZero);
+  return out;
+}
+const union = (paths, asTree = false, fill) => clip(paths, null, C.ClipType.ctUnion, asTree, fill);
+function treeToShapes(tree) {
+  const shapes = [];
+  const walk = node => {
+    for (const ch of node.Childs()) {
+      const sh = { outer: fromC(ch.Contour()), holes: [] };
+      for (const h of ch.Childs()) { sh.holes.push(fromC(h.Contour())); walk(h); }
+      shapes.push(sh);
+    }
+  };
+  walk(tree);
+  return shapes;
+}
+function grow(paths, d, join = C.JoinType.jtRound) {
+  if (Math.abs(d) < 1e-6) return paths;
+  const co = new C.ClipperOffset(2, 0.01 * CS); co.AddPaths(paths, join, C.EndType.etClosedPolygon);
+  const o = new C.Paths(); co.Execute(o, d * CS); return o;
+}
+const areaC = paths => Math.abs(paths.reduce((s, p) => s + C.Clipper.Area(p), 0)) / (CS * CS);   // mm²
+function boundsC(paths) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of paths) for (const q of p) { if (q.X < x0) x0 = q.X; if (q.X > x1) x1 = q.X; if (q.Y < y0) y0 = q.Y; if (q.Y > y1) y1 = q.Y; }
+  return { x0, y0, x1, y1 };
+}
+const bbHit = (a, b, m) => a.x0 - m <= b.x1 && a.x1 + m >= b.x0 && a.y0 - m <= b.y1 && a.y1 + m >= b.y0;
+const disc = (cx, cy, r, n = 96) => { const p = []; for (let i = 0; i < n; i++) p.push([cx + r * Math.cos(i / n * TAU), cy + r * Math.sin(i / n * TAU)]); return toC(p); };
+
+// Douglas–Peucker for closed rings
+function simplifyRing(pts, eps) {
+  if (pts.length < 10) return pts;
+  let far = 0, fd = -1;
+  for (let i = 1; i < pts.length; i++) { const d = (pts[i][0] - pts[0][0]) ** 2 + (pts[i][1] - pts[0][1]) ** 2; if (d > fd) { fd = d; far = i; } }
+  const open = a => {
+    const keep = new Uint8Array(a.length); keep[0] = keep[a.length - 1] = 1; const st = [[0, a.length - 1]];
+    while (st.length) {
+      const [i, j] = st.pop(), [x1, y1] = a[i], [x2, y2] = a[j], dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1e-12;
+      let md = -1, mi = -1;
+      for (let k = i + 1; k < j; k++) { const d = Math.abs(dy * a[k][0] - dx * a[k][1] + x2 * y1 - y2 * x1) / L; if (d > md) { md = d; mi = k; } }
+      if (md > eps) { keep[mi] = 1; st.push([i, mi], [mi, j]); }
+    }
+    return a.filter((_, k) => keep[k]);
+  };
+  const P = open(pts.slice(0, far + 1)), Q = open(pts.slice(far).concat([pts[0]]));
+  return P.concat(Q.slice(1, -1));
+}
+
+/* ======================================================================
+   Reading the SVG: every filled area or stroke becomes its own shape, back to front
+   ====================================================================== */
+const hexOf = str => { try { return '#' + new THREE.Color().setStyle(str, THREE.SRGBColorSpace).getHexString(THREE.SRGBColorSpace); } catch (e) { return '#808080'; } };
+function paintColor(paint, xml) {
+  const m = /^url\(["']?#([^"')]+)/.exec(paint || '');
+  if (!m) return hexOf(paint || '#000');
+  let el = xml.querySelector(`[id="${CSS.escape(m[1])}"]`);       // gradient: use its first color
+  for (let i = 0; el && i < 4 && !el.querySelector('stop'); i++) {
+    const ref = (el.getAttribute('href') || el.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || '').slice(1);
+    el = ref ? xml.querySelector(`[id="${CSS.escape(ref)}"]`) : null;
+  }
+  const stop = el && el.querySelector('stop');
+  return stop ? hexOf(stop.style.stopColor || stop.getAttribute('stop-color') || '#808080') : '#808080';
+}
+function nodeScale(node) {        // how much the transforms around a shape scale its stroke
+  let s = 1;
+  for (let n = node; n && n.nodeType === 1; n = n.parentNode) {
+    const t = n.transform && n.transform.baseVal && n.transform.baseVal.consolidate();
+    if (t) s *= Math.sqrt(Math.abs(t.matrix.a * t.matrix.d - t.matrix.b * t.matrix.c));
+  }
+  return s;
+}
+function isHidden(node) {
+  if (node.closest('clipPath,mask,pattern,marker,symbol')) return true;
+  for (let n = node; n && n.nodeType === 1; n = n.parentNode) if (n.getAttribute('display') === 'none' || (n.style && n.style.display === 'none')) return true;
+  return false;
+}
+function colorName(hex) {
+  const hsl = {}; new THREE.Color(hex).getHSL(hsl, THREE.SRGBColorSpace);
+  const h = hsl.h * 360, { s, l } = hsl;
+  if (l < 0.1) return 'Black';
+  if (l > 0.95) return 'White';
+  if (s < 0.12) return l > 0.85 ? 'White' : 'Gray';
+  if (h >= 25 && h < 70 && l > 0.74) return 'Cream';
+  if (h < 12 || h >= 335) return l < 0.28 ? 'Maroon' : 'Red';
+  if (h < 34) return l < 0.33 ? 'Brown' : 'Orange';
+  if (h < 66) return l < 0.28 ? 'Brown' : 'Yellow';
+  if (h < 160) return 'Green';
+  if (h < 195) return 'Teal';
+  if (h < 255) return 'Blue';
+  if (h < 295) return 'Purple';
+  return 'Pink';
+}
+function parseSVG(text) {
+  const src = text.replace(/(<use\b[^>]*?\s)href=/g, (m, a) => /xlink:href=/.test(m) ? m : a + 'xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href=');
+  const data = new SVGLoader().parse(src), xml = data.xml;
+  if (!xml || xml.nodeName === 'parsererror' || xml.querySelector('parsererror')) throw new Error('This file could not be read as an SVG.');
+  const raw = [];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const path of data.paths) {
+    const { node, style: st } = path.userData;
+    if (isHidden(node) || st.visibility === 'hidden' || st.opacity === 0) continue;
+    const subs = [];
+    for (const sp of path.subPaths) {
+      const pts = sp.getPoints(48).map(v => [v.x, v.y]).filter(p => isFinite(p[0]) && isFinite(p[1]));
+      if (pts.length < 2) continue;
+      const a = pts[0], b = pts[pts.length - 1];
+      subs.push({ pts, closed: sp.autoClose || Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6 });
+      for (const [x, y] of pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (subs.length) raw.push({ node, st, subs });
+  }
+  const k = 50 / (Math.max(x1 - x0, y1 - y0) || 1);              // clean the outlines at about 50 mm
+  const shapes = [], used = {};
+  const add = (paths, fill, color, name) => {
+    const parts = treeToShapes(union(paths, true, fill)).map(t => [t.outer, ...t.holes]).filter(r => areaC(r.map(toC)) > 0.01);
+    parts.forEach((rings, i) => {
+      let nm = name;
+      if (!nm) { const c = colorName(color); used[c] = (used[c] || 0) + 1; nm = `${c} ${used[c]}`; }
+      else if (parts.length > 1) nm = `${name} (${i + 1})`;
+      shapes.push({ name: nm, color, rings: rings.map(r => r.map(([x, y]) => [x / k, y / k])) });
+    });
+  };
+  for (const { node, st, subs } of raw) {
+    const scaled = subs.map(s => ({ closed: s.closed, c: toC(simplifyRing(s.pts.map(([x, y]) => [x * k, y * k]), 0.004)) }));
+    const rule = st.fillRule === 'evenodd' ? C.PolyFillType.pftEvenOdd : C.PolyFillType.pftNonZero;
+    const label = (node.getAttribute('data-name') || node.id || '').replace(/_x([0-9A-F]{2})_/g, (m, h) => String.fromCharCode(parseInt(h, 16))).trim();
+    const hasFill = st.fill && st.fill !== 'none' && st.fill !== 'transparent' && st.fillOpacity !== 0;
+    const w = st.strokeWidth * nodeScale(node) * k;
+    const hasStroke = st.stroke && st.stroke !== 'none' && st.stroke !== 'transparent' && st.strokeOpacity !== 0 && w > 0.01;
+    let stroke = null;
+    if (hasStroke) {
+      const co = new C.ClipperOffset(Math.max(2, st.strokeMiterLimit || 4), 0.01 * CS);
+      const jt = { round: C.JoinType.jtRound, bevel: C.JoinType.jtSquare }[st.strokeLineJoin] ?? C.JoinType.jtMiter;
+      const et = { round: C.EndType.etOpenRound, square: C.EndType.etOpenSquare }[st.strokeLineCap] ?? C.EndType.etOpenButt;
+      for (const s of scaled) co.AddPath(s.c, jt, s.closed ? C.EndType.etClosedLine : et);
+      stroke = new C.Paths(); co.Execute(stroke, w / 2 * CS);
+    }
+    const fc = hasFill && paintColor(st.fill, xml), sc = hasStroke && paintColor(st.stroke, xml);
+    const fillPaths = hasFill ? scaled.map(s => s.c) : null;
+    if (fillPaths && stroke && fc === sc) { add([...union(fillPaths, false, rule), ...stroke], C.PolyFillType.pftNonZero, fc, label); continue; }
+    if (fillPaths) add(fillPaths, rule, fc, label);
+    if (stroke) add(stroke, C.PolyFillType.pftNonZero, sc, label && hasFill ? label + ' line' : label);
+  }
+  if (!shapes.length) throw new Error('No filled shapes or lines were found in this SVG.');
+  const skipped = [];
+  if (xml.querySelector('text')) skipped.push('text (convert it to outlines first)');
+  if (xml.querySelector('image')) skipped.push('embedded pictures');
+  return { shapes, skipped };
+}
+
+/* ======================================================================
+   3D solids. Copied from Papel Picado Keychain Studio, with separate top and bottom bevel widths.
+   ====================================================================== */
+function signedArea(r) {
+  let a = 0;
+  for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; }
+  return a / 2;
+}
+const EPS = 0.003;   // STL stores 32-bit floats: closer points would merge
+function cleanRing(r, eps) {
+  const out = [];
+  for (const p of r) { const q = out[out.length - 1]; if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > eps) out.push(p); }
+  while (out.length > 2) { const a = out[0], b = out[out.length - 1]; if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= eps) out.pop(); else break; }
+  return out.length >= 3 ? out : null;
+}
+function orientShape(sh) {
+  const outer = cleanRing(sh.outer, EPS); if (!outer) return null;
+  if (signedArea(outer) < 0) outer.reverse();
+  const holes = [];
+  for (const h of sh.holes) { const r = cleanRing(h, EPS); if (!r) continue; if (signedArea(r) > 0) r.reverse(); holes.push(r); }
+  return { outer, holes };
+}
+const PROFILES = {   // t∈[0,1] → [inset fraction, height fraction]
+  chamfer: t => [t, t],
+  round:   t => { const a = t * Math.PI / 2; return [1 - Math.cos(a), Math.sin(a)]; },
+  cove:    t => { const a = t * Math.PI / 2; return [Math.sin(a), 1 - Math.cos(a)]; },
+};
+function makeLayers(H, prof, wTop, wBot, h, segs) {
+  const on = prof !== 'none' && h > 0, top = on && wTop > 0, bottom = on && wBot > 0;
+  h = Math.min(h, top && bottom ? H / 2 : H);
+  const n = prof === 'chamfer' ? 1 : Math.max(1, Math.round(segs)), f = PROFILES[prof], L = [];
+  if (bottom) for (let i = n; i >= 0; i--) { const [u, v] = f(i / n); L.push({ z: h * (1 - v), inset: wBot * u }); }
+  else L.push({ z: 0, inset: 0 });
+  if (top) for (let i = 0; i <= n; i++) { const [u, v] = f(i / n); L.push({ z: H - h + h * v, inset: wTop * u }); }
+  else L.push({ z: H, inset: 0 });
+  return L.filter((x, i) => i === 0 || Math.abs(x.z - L[i - 1].z) > 1e-7 || Math.abs(x.inset - L[i - 1].inset) > 1e-7);
+}
+// Inset by the true Clipper offset, then project every original point onto it: point counts stay the
+// same so the walls stitch, and sharp corners collapse to one point instead of folding over.
+const ringBB = r => { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const [x, y] of r) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return { x0, y0, x1, y1 }; };
+function insetRings(rings, inset) {          // null when the inset closes up or splits the shape
+  const out = grow(rings.map(toC), -inset);
+  const paths = out.map(p => { const pts = fromC(p); return { pts, hole: signedArea(pts) < 0, bb: ringBB(pts) }; });
+  const nHole = paths.filter(p => p.hole).length;
+  if (paths.length - nHole !== 1 || nHole !== rings.length - 1) return null;
+  const res = [];
+  for (let ri = 0; ri < rings.length; ri++) {
+    const r = rings[ri], bb = ringBB(r), m = inset + 0.5, isHole = ri > 0;
+    const cands = paths.filter(p => p.hole === isHole && p.bb.x0 <= bb.x1 + m && p.bb.x1 >= bb.x0 - m && p.bb.y0 <= bb.y1 + m && p.bb.y1 >= bb.y0 - m);
+    if (!cands.length) return null;
+    res.push(r.map(([px, py]) => {
+      let best = Infinity, bx = px, by = py;
+      for (const c of cands) {
+        const P = c.pts, n = P.length;
+        for (let i = 0; i < n; i++) {
+          const a = P[i], b = P[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1];
+          let t = ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy || 1);
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const qx = a[0] + t * dx, qy = a[1] + t * dy, d2 = (px - qx) ** 2 + (py - qy) ** 2;
+          if (d2 < best) { best = d2; bx = qx; by = qy; }
+        }
+      }
+      return [bx, by];
+    }));
+  }
+  return res;
+}
+function extrudeShape(shape, layers) {       // → { pos, ok }
+  const pos = [], rings = [shape.outer, ...shape.holes], cache = new Map([[0, rings]]);
+  for (const L of layers) if (!cache.has(L.inset)) { const r = insetRings(rings, L.inset); if (!r) return { pos, ok: false }; cache.set(L.inset, r); }
+  // A fixed ±0.00001 mm nudge per point keeps the cap triangulator from bridging through aligned holes.
+  // It depends only on the point itself, so corners the bevel collapsed stay one exact point.
+  const jit = (x, y, salt) => { const s = Math.sin(x * 12.9898 + y * 78.233 + salt) * 43758.5453; return (s - Math.floor(s) - 0.5) * 2e-5; };
+  const ringLayers = rings.map((_, ri) => layers.map(L => cache.get(L.inset)[ri].map(p => [p[0] + jit(p[0], p[1], 0.1), p[1] + jit(p[0], p[1], 7.3), L.z])));
+  const same = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+  const push = (a, b, c) => { if (same(a, b) || same(b, c) || same(a, c)) return; pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]); };
+  for (const RL of ringLayers) for (let l = 0; l < RL.length - 1; l++) {
+    const P = RL[l], Q = RL[l + 1], n = P.length;
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; push(P[i], P[j], Q[j]); push(P[i], Q[j], Q[i]); }
+  }
+  const cap = (pts, up) => {
+    const all = pts.flat(1), outerA = signedArea(pts[0]);
+    const expected = outerA - pts.slice(1).reduce((s, h) => s + Math.abs(signedArea(h)), 0);
+    const areaOf = faces => faces.reduce((s, [i, j, k]) => { const a = all[i], b = all[j], c = all[k]; return s + Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2; }, 0);
+    let faces = null, ok = false;             // a slightly rotated copy avoids exactly aligned coordinates
+    for (const ang of [0, 0.37, 1.13, 2.01]) {
+      const cs = Math.cos(ang), sn = Math.sin(ang), rot = p => new THREE.Vector2(p[0] * cs - p[1] * sn, p[0] * sn + p[1] * cs);
+      const f = THREE.ShapeUtils.triangulateShape(pts[0].map(rot), pts.slice(1).map(h => h.map(rot)));
+      if (!faces) faces = f;
+      if (outerA > 0 && expected > 0 && Math.abs(areaOf(f) - expected) <= expected * 1e-6 + 1e-6) { faces = f; ok = true; break; }
+    }
+    // Earcut skips points exactly in line with their neighbours, but the walls use them: put them back.
+    const offs = []; { let o = 0; for (const r of pts) { offs.push(o); o += r.length; } }
+    const ringOf = g => { let k = offs.length - 1; while (offs[k] > g) k--; return k; };
+    const skipped = (i, j) => {
+      const ri = ringOf(i); if (ri !== ringOf(j)) return null;
+      const n = pts[ri].length, a = i - offs[ri], b = j - offs[ri], fwd = (b - a + n) % n, bwd = (a - b + n) % n;
+      if (fwd === 1 || bwd === 1) return null;
+      const steps = Math.min(fwd, bwd), dir = fwd <= bwd ? 1 : -1, P = all[i], Q = all[j];
+      const L = Math.hypot(Q[0] - P[0], Q[1] - P[1]) || 1, path = [];
+      for (let s = 1; s < steps; s++) {
+        const g = offs[ri] + ((a + dir * s) % n + n) % n, X = all[g];
+        if (Math.abs((Q[0] - P[0]) * (X[1] - P[1]) - (Q[1] - P[1]) * (X[0] - P[0])) / L > 1e-7) return null;
+        path.push(g);
+      }
+      return path.length ? path : null;
+    };
+    const tri = (a, b, c) => {
+      const cr = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      if ((cr > 0) !== up) push(a, c, b); else push(a, b, c);
+    };
+    for (const [i, j, k] of faces) {
+      const e = [skipped(i, j), skipped(j, k), skipped(k, i)], nIns = e.filter(Boolean).length;
+      if (!nIns) { tri(all[i], all[j], all[k]); continue; }
+      const ring = [i, ...(e[0] || []), j, ...(e[1] || []), k, ...(e[2] || [])].map(g => all[g]);
+      if (nIns === 1) {
+        const which = e.findIndex(Boolean), apex = all[[k, i, j][which]];
+        const start = ring.indexOf(all[[i, j, k][which]]), m = e[which].length + 2;
+        for (let s = 0; s < m - 1; s++) tri(apex, ring[(start + s) % ring.length], ring[(start + s + 1) % ring.length]);
+      } else {
+        const ctr = [(all[i][0] + all[j][0] + all[k][0]) / 3, (all[i][1] + all[j][1] + all[k][1]) / 3, all[i][2]];
+        for (let s = 0; s < ring.length; s++) tri(ctr, ring[s], ring[(s + 1) % ring.length]);
+      }
+    }
+    return ok;
+  };
+  const ok1 = cap(ringLayers.map(x => x[0]), false), ok2 = cap(ringLayers.map(x => x[x.length - 1]), true);
+  return { pos, ok: ok1 && ok2 };
+}
+// Thin parts cannot take the full bevel: narrow it on that piece until it fits, down to a straight edge.
+function solid(shape, H, prof, wTop, wBot, h, segs, sink = 0) {
+  let r = null;
+  for (const f of [1, 0.75, 0.5, 0.3, 0.15, 0]) {
+    const L = makeLayers(H, prof, wTop * f, wBot * f, h, segs);
+    if (sink) L.unshift({ z: -sink, inset: 0 });
+    r = extrudeShape(shape, L);
+    if (r.ok || f === 0) return { pos: r.pos, reduced: f < 1 };
+  }
+}
+
+/* ======================================================================
+   From settings to regions: artwork outlines → visible pieces, base outline, tab
+   ====================================================================== */
+const memo = {};
+const cached = (slot, key, fn) => { if (!memo[slot] || memo[slot].key !== key) memo[slot] = { key, val: fn() }; return memo[slot].val; };
+const isCut = s => s.role === 'cut' || (s.role === 'raise' && !(s.h > 0));
+
+function outlines() {                          // every shape in mm, centred, y up
+  const key = A.version + '|' + S.size + '|' + A.shapes.map(s => s.role === 'off' ? 0 : 1).join('');
+  return cached('out', key, () => {
+    let act = A.shapes.filter(s => s.role !== 'off'); if (!act.length) act = A.shapes;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const s of act) for (const [x, y] of s.rings[0]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const k = S.size / (Math.max(x1 - x0, y1 - y0) || 1), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const paths = A.shapes.map(s => s.rings.map(r => toC(simplifyRing(r.map(([x, y]) => [(x - cx) * k, (cy - y) * k]), 0.004)).reverse()));
+    return { paths, bbs: paths.map(boundsC), key };
+  });
+}
+function visibleRegions(O) {                   // what is left of each shape after the ones on top are cut out of it
+  const key = O.key + '|' + S.gap + '|' + A.shapes.map(s => isCut(s) ? 'c' : s.role[0]).join('');
+  return cached('vis', key, () => {
+    const n = A.shapes.length, gap = Math.max(0, S.gap);
+    const cutter = A.shapes.map((s, i) => s.role === 'off' || s.role === 'base' ? null : isCut(s) || !gap ? O.paths[i] : grow(O.paths[i], gap));
+    return A.shapes.map((s, i) => {
+      if (s.role !== 'raise' || isCut(s)) return null;
+      // Without a gap, neighbours overlap by a hair so they fuse instead of sharing an exact wall.
+      let p = gap ? O.paths[i] : grow(O.paths[i], 0.01, C.JoinType.jtMiter);
+      const over = [];
+      for (let j = i + 1; j < n; j++) if (cutter[j] && bbHit(O.bbs[i], O.bbs[j], gap * CS + 20)) over.push(...cutter[j]);
+      p = over.length ? clip(p, over, C.ClipType.ctDifference) : union(p);
+      return p;
+    });
+  });
+}
+function baseOutline(O) {                      // without the tab
+  const key = O.key + '|' + [S.margin, S.notch, S.fill] + '|' + A.shapes.map(s => s.role === 'off' ? 0 : 1).join('');
+  return cached('base', key, () => {
+    const all = []; A.shapes.forEach((s, i) => { if (s.role !== 'off') all.push(...O.paths[i]); });
+    let b = grow(union(all), S.margin + S.notch);
+    if (S.notch > 0) b = grow(b, -S.notch);
+    b = union(b);
+    if (S.fill) b = union(b.filter(p => C.Clipper.Orientation(p)));
+    // Balance point, so the automatic tab makes the keychain hang straight.
+    let a = 0, mx = 0;
+    for (const p of b) for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length], cr = p[i].X * q.Y - q.X * p[i].Y; a += cr; mx += (p[i].X + q.X) * cr; }
+    return { paths: b, cx: a ? mx / (3 * a) / CS : 0 };
+  });
+}
+function topAt(paths, x) {
+  let best = -Infinity; const X = x * CS;
+  for (const p of paths) for (let i = 0; i < p.length; i++) {
+    const a = p[i], b = p[(i + 1) % p.length];
+    if ((a.X <= X) !== (b.X <= X)) best = Math.max(best, a.Y + (b.Y - a.Y) * (X - a.X) / (b.X - a.X));
+  }
+  return best / CS;
+}
+function withTab(B) {
+  if (!S.tab || !B.paths.length) return { paths: B.paths, tab: null };
+  const r = S.hole / 2, R = r + S.rim, x = S.tx ?? B.cx;
+  let y = S.ty;
+  if (y == null) {
+    const t = Math.max(topAt(B.paths, x), topAt(B.paths, x - R / 2), topAt(B.paths, x + R / 2));
+    y = isFinite(t) ? t + r + 0.6 : boundsC(B.paths).y1 / CS + r;
+  }
+  const P = { X: Math.round(x * CS), Y: Math.round(y * CS) };
+  const inside = B.paths.some(p => C.Clipper.Orientation(p) && C.Clipper.PointInPolygon(P, p));
+  const add = [disc(x, y, R)];
+  let best = Infinity, q = [x, y];
+  for (const p of B.paths) for (let i = 0; i < p.length; i++) {
+    const a = p[i], b = p[(i + 1) % p.length], dx = b.X - a.X, dy = b.Y - a.Y;
+    const t = Math.max(0, Math.min(1, ((P.X - a.X) * dx + (P.Y - a.Y) * dy) / (dx * dx + dy * dy || 1)));
+    const X = a.X + t * dx, Y = a.Y + t * dy, d = Math.hypot(X - P.X, Y - P.Y);
+    if (d < best) { best = d; q = [X / CS, Y / CS]; }
+  }
+  if (!inside && best > 1) {                   // neck from the tab to the nearest point of the base
+    const L = Math.hypot(q[0] - x, q[1] - y), ux = (q[0] - x) / L, uy = (q[1] - y) / L, e = L + R * 0.6;
+    const neck = toC([[x - uy * R, y + ux * R], [x + uy * R, y - ux * R], [x + ux * e + uy * R, y + uy * e - ux * R], [x + ux * e - uy * R, y + uy * e + ux * R]]);
+    if (!C.Clipper.Orientation(neck)) neck.reverse();
+    add.push(neck);
+  }
+  let U = union([...B.paths, ...add]);
+  const f = 1.5, soft = grow(grow(U, f), -f);  // rounded inside corners where the tab meets the base
+  // Keep only the fillets that touch the tab, whole, so the rest of the outline stays as it was.
+  const reach = grow(union(add), 0.05);
+  const fillets = clip(soft, U, C.ClipType.ctDifference).filter(p => C.Clipper.Orientation(p) && areaC(clip([p], reach, C.ClipType.ctIntersection)) > 1e-4);
+  U = union([...U, ...grow(fillets, 0.01, C.JoinType.jtMiter)]);
+  if (S.fill) U = U.filter(p => C.Clipper.Orientation(p));
+  return { paths: U, tab: { x, y, r, R } };
+}
+function buildGeometry() {
+  const O = outlines(), vis = visibleRegions(O), B = baseOutline(O), T = withTab(B);
+  const notes = { reduced: 0, islands: 0 };
+  // Pieces keep clear of the ring hole.
+  let regions = vis;
+  if (T.tab) {
+    const keep = disc(T.tab.x, T.tab.y, T.tab.r + Math.max(0.4, S.bbw)), kb = boundsC([keep]);
+    regions = vis.map((p, i) => p && p.length && bbHit(O.bbs[i], kb, 20) ? clip(p, [keep], C.ClipType.ctDifference) : p);
+  }
+  const bevelKey = [S.prof, S.bw, S.bh, S.segs].join();
+  const pieces = A.shapes.map((s, i) => {
+    const reg = regions[i]; if (!reg) return null;
+    const c = s.cache;
+    if (c && c.reg === reg && c.h === s.h && c.key === bevelKey) { if (c.val.reduced) notes.reduced++; return c.val; }
+    const shapes = treeToShapes(union(reg, true)).filter(t => areaC([toC(t.outer), ...t.holes.map(toC)]) > 0.02).map(orientShape).filter(Boolean);
+    const pos = []; let reduced = false;
+    for (const sh of shapes) { const r = solid(sh, s.h, S.prof, S.bw, 0, S.bh, S.segs); for (const v of r.pos) pos.push(v); reduced ||= r.reduced; }
+    const val = { shapes, pos: new Float32Array(pos), reduced };
+    s.cache = { reg, h: s.h, key: bevelKey, val };
+    if (reduced) notes.reduced++;
+    return val;
+  });
+  // Base. Its top bevel may not eat into the area the pieces stand on.
+  const holeC = T.tab ? [disc(T.tab.x, T.tab.y, T.tab.r)] : [];
+  const basePaths = clip(T.paths, holeC, C.ClipType.ctDifference);
+  const baseShapes = treeToShapes(union(basePaths, true)).filter(t => areaC([toC(t.outer)]) > 0.05).map(orientShape).filter(Boolean);
+  notes.islands = baseShapes.length;
+  let wTop = S.bsides === 'bottom' || S.bprof === 'none' ? 0 : S.bbw;
+  const wBot = S.bsides === 'top' ? 0 : S.bbw;
+  if (wTop > 0) {
+    const stand = regions.filter(Boolean).flat();
+    for (const f of [1, 0.75, 0.5, 0.25, 0]) {
+      if (!f || areaC(clip(stand, grow(basePaths, -wTop * f), C.ClipType.ctDifference)) < 0.02) { if (f < 1) notes.baseBevel = true; wTop *= f; break; }
+    }
+  }
+  const bpos = [];
+  for (const sh of baseShapes) { const r = solid(sh, S.baseH, S.bprof, wTop, wBot, S.bbh, S.bsegs); for (const v of r.pos) bpos.push(v); if (r.reduced) notes.baseBevel = true; }
+  return { O, regions, pieces, basePos: new Float32Array(bpos), tab: T.tab, notes };
+}
+
+/* ======================================================================
+   3D view
+   ====================================================================== */
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 5000);
+camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x6b5a5a, 1.9));
+const keyL = new THREE.DirectionalLight(0xffffff, 1.9); keyL.position.set(-1.5, 1.5, 3); scene.add(keyL);
+const rimL = new THREE.DirectionalLight(0xffffff, 0.5); rimL.position.set(2, -3, 1.5); scene.add(rimL);
+const baseMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial());
+const pieceGroup = new THREE.Group(); scene.add(baseMesh, pieceGroup);
+const lineMat = new LineMaterial({ linewidth: 3, depthTest: false, transparent: true });
+let selLines = null, grid = null, need = true, G = null;
+
+function applyTheme() {
+  scene.background = new THREE.Color(css('--bg'));
+  if (grid) { scene.remove(grid); grid.geometry.dispose(); }
+  const g = Math.max(100, Math.ceil(S.size * 1.8 / 10) * 10);
+  grid = new THREE.GridHelper(g, g / 5, css('--grid'), css('--grid'));
+  grid.rotation.x = Math.PI / 2; grid.position.z = -0.02; scene.add(grid);
+  lineMat.color.set(css('--sel')); need = true;
+}
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
+let framed = null;              // 'fit' or 'top' until the user turns, moves or zooms the view
+controls.addEventListener('start', () => { framed = null; });
+function sizeCanvas() {
+  const r = view.getBoundingClientRect(); if (!r.width) return;
+  renderer.setSize(r.width, r.height); lineMat.resolution.set(r.width, r.height);
+  camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix(); need = true;
+}
+new ResizeObserver(() => {
+  if (!view.clientWidth) return;                // hidden, for example behind another tab of the site
+  if (framed) fitView(framed === 'top'); else sizeCanvas();
+  renderer.render(scene, camera);               // at once: resizing clears the canvas
+}).observe(view);
+function fitView(top) {
+  sizeCanvas(); framed = top === true ? 'top' : 'fit';
+  const box = new THREE.Box3().setFromObject(baseMesh).union(new THREE.Box3().setFromObject(pieceGroup));
+  if (box.isEmpty()) return;
+  const sph = box.getBoundingSphere(new THREE.Sphere());
+  const half = THREE.MathUtils.degToRad(camera.fov / 2), fit = Math.min(half, Math.atan(Math.tan(half) * camera.aspect));
+  const d = sph.radius / Math.sin(fit) * 1.04;
+  camera.position.copy(sph.center).addScaledVector((top === true ? new THREE.Vector3(0, -0.001, 1) : new THREE.Vector3(0, -0.5, 0.86)).normalize(), d);
+  controls.target.copy(sph.center); controls.update(); need = true;
+}
+(function loop() { requestAnimationFrame(loop); if (controls.update() || need) { need = false; renderer.render(scene, camera); } })();
+function geomOf(pos) {
+  let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  if (pos.length) g = toCreasedNormals(g, THREE.MathUtils.degToRad(35));
+  return g;
+}
+const meshes = new Map();      // shape index → Mesh
+function drawModel() {
+  baseMesh.geometry.dispose(); baseMesh.geometry = geomOf(G.basePos); baseMesh.material.color.set(S.baseColor);
+  pieceGroup.position.z = S.baseH;
+  A.shapes.forEach((s, i) => {
+    let m = meshes.get(i); const p = G.pieces[i];
+    if (!p || !p.pos.length) { if (m) { pieceGroup.remove(m); m.geometry.dispose(); m.material.dispose(); meshes.delete(i); } return; }
+    if (!m) { m = new THREE.Mesh(undefined, new THREE.MeshLambertMaterial()); m.userData.i = i; meshes.set(i, m); pieceGroup.add(m); }
+    if (m.userData.p !== p) { m.geometry.dispose(); m.geometry = geomOf(p.pos); m.userData.p = p; }
+    m.material.color.set(s.color);
+  });
+  need = true;
+}
+function clearMeshes() { for (const m of meshes.values()) { pieceGroup.remove(m); m.geometry.dispose(); m.material.dispose(); } meshes.clear(); }
+function drawSelection() {
+  if (selLines) { scene.remove(selLines); selLines.geometry.dispose(); selLines = null; }
+  need = true;
+  if (!sel.size || !G) return;
+  const v = [];
+  for (const i of sel) {
+    const s = A.shapes[i], reg = G.regions[i], live = reg && reg.length;
+    const z = S.baseH + (live ? s.h : 0) + 0.03;
+    for (const p of live ? reg : G.O.paths[i]) for (let k = 0; k < p.length; k++) { const a = p[k], b = p[(k + 1) % p.length]; v.push(a.X / CS, a.Y / CS, z, b.X / CS, b.Y / CS, z); }
+  }
+  if (!v.length) return;
+  selLines = new LineSegments2(new LineSegmentsGeometry().setPositions(v), lineMat);
+  selLines.renderOrder = 10; scene.add(selLines);
+}
+
+let pending = 0, refit = true, regrid = false;
+function rebuild() { if (!pending) pending = setTimeout(rebuildNow, 0); }
+function rebuildNow() {
+  clearTimeout(pending); pending = 0;
+  if (!A.shapes.length) return;
+  try {
+    G = buildGeometry(); drawModel(); drawSelection();
+    const box = new THREE.Box3().setFromObject(baseMesh).union(new THREE.Box3().setFromObject(pieceGroup)), z = box.getSize(new THREE.Vector3());
+    $('dims').textContent = `${z.x.toFixed(1)} × ${z.y.toFixed(1)} × ${z.z.toFixed(1)} mm`;
+    const w = [];
+    if (G.notes.islands > 1) w.push(`Base is in ${G.notes.islands} loose parts: raise the margin`);
+    if (G.notes.reduced) w.push(`Bevel narrowed on ${G.notes.reduced} thin shape${G.notes.reduced > 1 ? 's' : ''}`);
+    if (G.notes.baseBevel) w.push('Base bevel narrowed to fit');
+    $('warn').textContent = w.join(' · '); $('warn').hidden = !w.length;
+    if (refit || regrid) { applyTheme(); regrid = false; }
+    if (refit) { fitView(); refit = false; }
+    syncSettings(); syncList();
+  } catch (e) { console.error(e); say('Something went wrong building the model: ' + e.message, true); }
+}
+
+/* ---------- picking and dragging in the 3D view ---------- */
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+function aim(e) {
+  const r = view.getBoundingClientRect();
+  ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, camera);
+}
+function shapeUnder(e) {        // shape index, or -1 for the base and empty space
+  aim(e); const h = ray.intersectObjects([baseMesh, ...pieceGroup.children], false)[0];
+  return h && h.object !== baseMesh ? h.object.userData.i : -1;
+}
+function planePoint(e) { aim(e); plane.constant = -S.baseH; return ray.ray.intersectPlane(plane, new THREE.Vector3()); }
+function onTab(e) {
+  if (!G || !G.tab || shapeUnder(e) >= 0) return null;
+  const p = planePoint(e); return p && Math.hypot(p.x - G.tab.x, p.y - G.tab.y) <= G.tab.R ? p : null;
+}
+let press = null;
+view.addEventListener('pointerdown', e => {
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  if (e.button !== 0) { press = null; return; }
+  press = { x: e.clientX, y: e.clientY, moved: false };
+  const p = !e.shiftKey && onTab(e);
+  if (p) { e.stopPropagation(); press.tab = { dx: G.tab.x - p.x, dy: G.tab.y - p.y }; view.setPointerCapture(e.pointerId); }
+}, true);                                      // capture: runs before the camera controls
+view.addEventListener('pointermove', e => {
+  if (!press) { if (!e.buttons) view.style.cursor = onTab(e) ? 'grab' : shapeUnder(e) >= 0 ? 'pointer' : ''; return; }
+  if (!press.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4) { press.moved = true; if (press.tab) pushUndo('tabdrag' + performance.now()); }
+  if (press.tab && press.moved) {
+    const p = planePoint(e); if (!p) return;
+    S.tx = +(p.x + press.tab.dx).toFixed(2); S.ty = +(p.y + press.tab.dy).toFixed(2); rebuild();
+  }
+});
+view.addEventListener('pointerup', e => {
+  const p = press; press = null;
+  if (!p || p.moved || e.button !== 0) return;
+  const i = shapeUnder(e);
+  if (i < 0) { if (!e.shiftKey) setSelection([]); return; }
+  pickUnit((pickMode === 'group') !== e.altKey ? membersOf(A.shapes[i].group) : [i], e.shiftKey);
+});
+view.addEventListener('pointercancel', () => { press = null; });
+
+/* ======================================================================
+   Selection, groups, list
+   ====================================================================== */
+const membersOf = g => A.shapes.map((s, i) => s.group === g ? i : -1).filter(i => i >= 0);
+function pickUnit(ids, shift) {
+  if (!shift) { setSelection(ids); return; }
+  const all = ids.every(i => sel.has(i));
+  for (const i of ids) all ? sel.delete(i) : sel.add(i);
+  selectionChanged();
+}
+function setSelection(ids) { sel.clear(); for (const i of ids) sel.add(i); selectionChanged(); }
+function selectionChanged() { drawSelection(); syncList(); }
+
+function colorKeys() {                          // shapes whose colors are nearly equal count as one color
+  const reps = [];
+  return A.shapes.map(s => {
+    const c = parseInt(s.color.slice(1), 16), v = [c >> 16, c >> 8 & 255, c & 255];
+    let r = reps.find(r => Math.hypot(r.v[0] - v[0], r.v[1] - v[1], r.v[2] - v[2]) < 14);
+    if (!r) reps.push(r = { v, hex: s.color });
+    return r.hex;
+  });
+}
+function groupByColor() {
+  A.groups = {}; const map = {}, names = {};
+  colorKeys().forEach((k, i) => {
+    if (!map[k]) { const id = 'g' + A.nextG++; map[k] = id; const n = colorName(k); names[n] = (names[n] || 0) + 1; A.groups[id] = { name: names[n] > 1 ? `${n} ${names[n]}` : n }; }
+    A.shapes[i].group = map[k];
+  });
+}
+function dropEmptyGroups() { for (const g of Object.keys(A.groups)) if (!A.shapes.some(s => s.group === g)) delete A.groups[g]; }
+function groupSelected() {
+  if (sel.size < 2) return;
+  pushUndo('group');
+  const ids = [...sel], from = new Set(ids.map(i => A.shapes[i].group)), id = 'g' + A.nextG++;
+  // Joining whole groups keeps the first name; otherwise it is a new group.
+  const first = A.shapes[Math.min(...ids)].group, whole = from.size > 1 && membersOf(first).length > 1 && membersOf(first).every(i => sel.has(i));
+  let n = 1; const taken = new Set(Object.values(A.groups).map(g => g.name)); while (taken.has('Group ' + n)) n++;
+  A.groups[id] = { name: whole ? A.groups[first].name : 'Group ' + n };
+  for (const i of ids) A.shapes[i].group = id;
+  dropEmptyGroups(); renderList();
+}
+function ungroupSelected() {
+  if (!sel.size) return;
+  pushUndo('ungroup');
+  for (const i of sel) { const id = 'g' + A.nextG++; A.groups[id] = { name: A.shapes[i].name }; A.shapes[i].group = id; }
+  dropEmptyGroups(); renderList();
+}
+function setHeights(ids, v, tag) {
+  if (!isFinite(v) || v < 0 || !ids.length) return;
+  pushUndo('h' + tag); for (const i of ids) A.shapes[i].h = v; rebuild();
+}
+
+let rows = [];
+function renderList() {
+  const list = $('list'), top = list.scrollTop; list.textContent = ''; rows = [];
+  const seen = new Set();
+  const row = (ids, kind, gid) => {
+    const el = document.createElement('div'); el.className = 'r ' + kind;
+    const tw = document.createElement('button'), sw = document.createElement('span'), nm = document.createElement('span'), bd = document.createElement('span'), h = document.createElement('input');
+    tw.className = 'tw'; sw.className = 'sw'; nm.className = 'nm'; bd.className = 'bd';
+    h.type = 'number'; h.step = 0.1; h.min = 0; h.setAttribute('aria-label', 'Height');
+    if (kind === 'g') {
+      tw.textContent = openGroups.has(gid) ? '▾' : '▸'; tw.setAttribute('aria-label', 'Show the shapes in this group');
+      tw.addEventListener('click', e => { e.stopPropagation(); openGroups.has(gid) ? openGroups.delete(gid) : openGroups.add(gid); renderList(); });
+    } else tw.style.visibility = 'hidden';
+    sw.title = 'Change the color';
+    sw.addEventListener('click', e => { if (e.shiftKey) return; e.stopPropagation(); if (!ids.every(i => sel.has(i))) setSelection(ids); openColors(sw); });
+    h.addEventListener('click', e => e.stopPropagation());
+    h.addEventListener('input', () => { if (h.value !== '') setHeights(ids, parseFloat(h.value), ids.join()); });
+    el.addEventListener('click', e => pickUnit(ids, e.shiftKey));
+    el.append(tw, sw, nm, bd, h); list.append(el);
+    rows.push({ el, ids, kind, gid, sw, nm, bd, h });
+  };
+  A.shapes.forEach((s, i) => {
+    if (seen.has(s.group)) return; seen.add(s.group);
+    const ids = membersOf(s.group);
+    if (ids.length === 1) { row(ids, 's', s.group); return; }
+    row(ids, 'g', s.group);
+    if (openGroups.has(s.group)) for (const k of ids) row([k], 's kid', s.group);
+  });
+  list.scrollTop = top; syncList();
+}
+const common = (ids, f) => { const v = f(A.shapes[ids[0]]); return ids.every(i => f(A.shapes[i]) === v) ? v : null; };
+const put = (el, v) => { if (document.activeElement !== el) el.value = v; };
+const swatch = ids => {
+  const cols = [...new Set(ids.map(i => A.shapes[i].color))].slice(0, 4);
+  return cols.length > 1 ? `linear-gradient(90deg, ${cols.map((c, k) => `${c} ${k / cols.length * 100}% ${(k + 1) / cols.length * 100}%`).join(', ')})` : cols[0];
+};
+const ROLE = { cut: 'cut-out', base: 'base', off: 'ignored' };
+function syncList() {
+  for (const r of rows) {
+    const n = r.ids.filter(i => sel.has(i)).length, h = common(r.ids, s => s.h), role = common(r.ids, s => s.role);
+    r.el.classList.toggle('on', n === r.ids.length); r.el.classList.toggle('part', n > 0 && n < r.ids.length);
+    r.nm.textContent = r.nm.title = r.kind === 'g' ? A.groups[r.gid].name : A.shapes[r.ids[0]].name;
+    r.sw.style.background = swatch(r.ids);
+    const covered = r.kind !== 'g' && G && role === 'raise' && !isCut(A.shapes[r.ids[0]]) && G.pieces[r.ids[0]] && !G.pieces[r.ids[0]].pos.length;
+    r.bd.textContent = ROLE[role] || (covered ? 'covered' : r.kind === 'g' ? r.ids.length : '');
+    r.el.classList.toggle('dim', role === 'off' || !!covered);
+    put(r.h, h ?? ''); r.h.placeholder = h == null ? 'mixed' : '';
+  }
+  const ids = [...sel].sort((a, b) => a - b), none = !ids.length;
+  $('sel-body').classList.toggle('off', none); $('sel-body').inert = none;
+  if (none) { closeColors(); $('sel-color').style.background = ''; $('sel-title').textContent = 'Nothing selected'; for (const k of ['sel-h', 'sel-name']) $(k).value = ''; $('sel-h').placeholder = ''; $('sel-role').value = 'raise'; return; }
+  const g = common(ids, s => s.group), wholeGroup = g && ids.length > 1 && ids.length === membersOf(g).length;
+  $('sel-title').textContent = ids.length === 1 ? '1 shape selected' : `${ids.length} shapes selected`;
+  put($('sel-name'), ids.length === 1 ? A.shapes[ids[0]].name : wholeGroup ? A.groups[g].name : '');
+  $('sel-name').disabled = ids.length > 1 && !wholeGroup;
+  const h = common(ids, s => s.h);
+  put($('sel-h'), h ?? ''); $('sel-h').placeholder = h == null ? 'mixed' : '';
+  const hr = $('sel-h-r'), hv = h ?? Math.max(...ids.map(i => A.shapes[i].h)); if (hv > +hr.max) hr.max = Math.ceil(hv * 1.5); put(hr, hv);
+  $('sel-color').style.background = swatch(ids);
+  $('sel-role').value = common(ids, s => s.role) ?? '';
+  $('grp').disabled = ids.length < 2 || !!wholeGroup;
+  $('ungrp').disabled = ids.every(i => membersOf(A.shapes[i].group).length < 2);
+}
+$('list').addEventListener('click', e => { if (e.target === $('list')) setSelection([]); });
+for (const k of ['sel-h', 'sel-h-r']) $(k).addEventListener('input', e => { if (e.target.value !== '') { setHeights([...sel], parseFloat(e.target.value), 'sel' + [...sel].join()); syncList(); } });
+$('sel-name').addEventListener('input', e => {
+  const ids = [...sel]; if (!ids.length) return; pushUndo('name' + ids.join());
+  const g = A.shapes[ids[0]].group;
+  if (ids.length > 1) A.groups[g].name = e.target.value; else { A.shapes[ids[0]].name = e.target.value; if (membersOf(g).length === 1) A.groups[g].name = e.target.value; }
+  syncList();
+});
+/* ---------- color menu: the colors already in use (each one is a group to move into), or any other color ---------- */
+function sceneColors() {                        // → [{ color, name, group, count }]
+  const keys = colorKeys(), found = [], loose = new Map();
+  for (const g of new Set(A.shapes.map(s => s.group))) {
+    const ids = membersOf(g), one = ids.every(i => keys[i] === keys[ids[0]]);
+    if (one && ids.length > 1) found.push({ key: keys[ids[0]], color: A.shapes[ids[0]].color, name: A.groups[g].name, group: g, count: ids.length });
+    else for (const i of ids) { const L = loose.get(keys[i]); if (!L || (one && !L.group)) loose.set(keys[i], { key: keys[i], color: A.shapes[i].color, name: colorName(keys[i]), group: one ? g : null, count: one ? 1 : '' }); }
+  }
+  for (const [k, v] of loose) if (!found.some(f => f.key === k)) found.push(v);
+  if (!found.some(f => f.color === S.baseColor)) found.push({ color: S.baseColor, name: 'Base color', group: null, count: '' });
+  return found;
+}
+function openColors(anchor) {
+  const list = $('cpop-list'), ids = [...sel]; if (!ids.length) return;
+  list.textContent = '';
+  const color = common(ids, s => s.color), group = common(ids, s => s.group);
+  for (const c of sceneColors()) {
+    const b = document.createElement('button'), sw = document.createElement('i'), nm = document.createElement('span'), n = document.createElement('small');
+    sw.style.background = c.color; nm.textContent = c.name; n.textContent = c.count; b.append(sw, nm, n);
+    b.title = c.group ? `Use this color and move into “${c.name}”` : 'Use this color';
+    b.setAttribute('aria-current', c.color === color && (!c.group || c.group === group));
+    b.addEventListener('click', () => { closeColors(); useColor(c); });
+    list.append(b);
+  }
+  $('cpick').value = color || A.shapes[ids[0]].color;
+  const p = $('cpop'); p.hidden = false;
+  const r = anchor.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight;
+  p.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
+  p.style.top = Math.max(8, r.bottom + 6 + h > innerHeight - 8 ? r.top - h - 6 : r.bottom + 6) + 'px';
+}
+function closeColors() { $('cpop').hidden = true; }
+function useColor(c) {
+  pushUndo('pal' + performance.now());
+  if (c.group) {
+    const there = membersOf(c.group);           // a lone shape becomes a group named after its color
+    if (there.length === 1 && !sel.has(there[0])) A.groups[c.group].name = c.name;
+  }
+  for (const i of sel) { A.shapes[i].color = c.color; if (c.group) A.shapes[i].group = c.group; }
+  dropEmptyGroups(); if (G) drawModel(); renderList();
+}
+$('sel-color').addEventListener('click', e => { $('cpop').hidden ? openColors(e.currentTarget) : closeColors(); });
+$('cpick').addEventListener('input', e => { pushUndo('color' + [...sel].join()); for (const i of sel) A.shapes[i].color = e.target.value; if (G) drawModel(); syncList(); });
+$('cpick').addEventListener('change', closeColors);
+addEventListener('pointerdown', e => { if (!$('cpop').contains(e.target) && !$('sel-color').contains(e.target)) closeColors(); }, true);
+$('list').addEventListener('scroll', closeColors);
+$('sel-role').addEventListener('change', e => { if (!e.target.value) return; pushUndo('role'); for (const i of sel) A.shapes[i].role = e.target.value; e.target.blur(); rebuild(); });
+$('grp').addEventListener('click', groupSelected);
+$('ungrp').addEventListener('click', ungroupSelected);
+$('bycolor').addEventListener('click', () => { pushUndo('bycolor'); groupByColor(); renderList(); });
+$('pickmode').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; pickMode = b.dataset.v; for (const x of $('pickmode').children) x.setAttribute('aria-pressed', x === b); });
+
+/* ======================================================================
+   Settings
+   ====================================================================== */
+// [section, key, label, slider min, slider max, step, unit, smallest allowed, tooltip]
+const FIELDS = [
+  ['s-art', 'size', 'Size, longest side', 15, 100, 0.5, 'mm', 1, 'The base margin and the ring tab are added on top of this'],
+  ['s-art', 'gap', 'Gap between shapes', 0, 1.5, 0.05, 'mm', 0, 'Smallest gap kept between shapes, where the base shows as a thin line. 0 lets them touch'],
+  ['s-base', 'baseH', 'Height', 0.4, 6, 0.1, 'mm', 0.1, ''],
+  ['s-base', 'margin', 'Margin past the artwork', 0, 6, 0.1, 'mm', 0, ''],
+  ['s-base', 'notch', 'Fill narrow notches', 0, 6, 0.1, 'mm', 0, 'Rounds off tight inside corners of the outline'],
+  ['s-bb', 'bbw', 'Width', 0, 2, 0.05, 'mm', 0, ''],
+  ['s-bb', 'bbh', 'Height', 0, 2, 0.05, 'mm', 0, ''],
+  ['s-bb', 'bsegs', 'Segments', 1, 8, 1, '', 1, 'More segments make a smoother curve'],
+  ['s-rb', 'bw', 'Width', 0, 2, 0.05, 'mm', 0, ''],
+  ['s-rb', 'bh', 'Height', 0, 2, 0.05, 'mm', 0, ''],
+  ['s-rb', 'segs', 'Segments', 1, 8, 1, '', 1, 'More segments make a smoother curve'],
+  ['s-tab', 'hole', 'Hole size', 1.5, 10, 0.1, 'mm', 0.5, ''],
+  ['s-tab', 'rim', 'Rim around the hole', 1, 6, 0.1, 'mm', 0.4, ''],
+  ['s-tab', 'tx', 'Left / right', -40, 40, 0.1, 'mm', -Infinity, ''],
+  ['s-tab', 'ty', 'Down / up', -40, 40, 0.1, 'mm', -Infinity, ''],
+];
+for (const [sec, key, label, lo, hi, step, unit, min, tip] of FIELDS) {
+  const f = document.createElement('div'); f.className = 'field'; f.dataset.f = key; if (tip) f.title = tip;
+  f.innerHTML = `<label for="${key}">${label}</label><div class="num"><input type="number" id="${key}" step="${step}"><span>${unit}</span></div><input type="range" id="${key}-r" min="${lo}" max="${hi}" step="${step}" aria-label="${label}">`;
+  $(sec).append(f);
+  for (const id of [key, key + '-r']) $(id).addEventListener('input', e => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= min) setField(key, v); });
+  $(key).addEventListener('blur', () => syncSettings());
+}
+$('s-base').insertAdjacentHTML('beforeend', '<label class="check" title="Off: openings in the artwork go through the base too"><input type="checkbox" id="fill"> Fill openings in the base</label>');
+function setField(key, v) {
+  pushUndo('s' + key);
+  if (key === 'size') for (const t of ['tx', 'ty']) if (S[t] != null) S[t] *= v / S.size;    // a moved tab follows the artwork
+  if ((key === 'tx' || key === 'ty') && G && G.tab) { S.tx ??= +G.tab.x.toFixed(2); S.ty ??= +G.tab.y.toFixed(2); }
+  if (key === 'size') { const f = v / S.size; camera.position.multiplyScalar(f); controls.target.multiplyScalar(f); regrid = true; }   // keep it the same size on screen
+  S[key] = v;
+  syncSettings(); rebuild();
+}
+function syncSettings() {
+  for (const [, key] of FIELDS) {
+    let v = S[key]; if (v == null) v = G && G.tab ? G.tab[key[1]] : 0;
+    v = +v.toFixed(2); const r = $(key + '-r');
+    if (v > +r.max) r.max = Math.ceil(v * 1.5); if (v < +r.min && v < 0) r.min = Math.floor(v * 1.5);
+    put($(key), v); put(r, v);
+  }
+  for (const s of document.querySelectorAll('.seg[data-key]')) for (const b of s.children) b.setAttribute('aria-pressed', b.dataset.v === S[s.dataset.key]);
+  $('fill').checked = S.fill; $('tab').checked = S.tab; put($('baseColor'), S.baseColor);
+  for (const [k, on] of [['bbw', S.bprof !== 'none'], ['bbh', S.bprof !== 'none'], ['bsegs', S.bprof === 'round' || S.bprof === 'cove'], ['bw', S.prof !== 'none'], ['bh', S.prof !== 'none'], ['segs', S.prof === 'round' || S.prof === 'cove'], ['hole', S.tab], ['rim', S.tab], ['tx', S.tab], ['ty', S.tab]]) document.querySelector(`[data-f=${k}]`).classList.toggle('off', !on);
+  document.querySelector('[data-key=bsides]').classList.toggle('off', S.bprof === 'none');
+}
+for (const s of document.querySelectorAll('.seg[data-key]')) s.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; pushUndo('seg' + performance.now()); S[s.dataset.key] = b.dataset.v; syncSettings(); rebuild(); });
+for (const k of ['fill', 'tab']) $(k).addEventListener('change', e => { pushUndo(k); S[k] = e.target.checked; rebuild(); });
+$('baseColor').addEventListener('input', e => { pushUndo('basecolor'); S.baseColor = e.target.value; if (G) drawModel(); });
+$('tab-auto').addEventListener('click', () => { pushUndo('auto'); S.tx = S.ty = null; rebuild(); });
+$('fit').addEventListener('click', () => { applyTheme(); fitView(); });
+$('top').addEventListener('click', () => fitView(true));
+
+/* ---------- undo / redo ---------- */
+let undoS = [], redoS = [], lastTag = '', lastT = 0, holding = false;
+addEventListener('pointerdown', () => { holding = true; lastTag = ''; }, true);      // a new press starts a new step
+for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { holding = false; }, true);
+const snap = () => JSON.stringify({ S, shapes: A.shapes.map(({ name, color, group, h, role }) => ({ name, color, group, h, role })), groups: A.groups, nextG: A.nextG });
+function pushUndo(tag) {                        // one step per slider drag or typed number
+  dirty = true; const t = performance.now();
+  if (tag !== lastTag || (!holding && t - lastT > 800)) { undoS.push(snap()); redoS = []; if (undoS.length > 80) undoS.shift(); }
+  lastTag = tag; lastT = t;
+}
+function restore(json) {
+  const d = JSON.parse(json); Object.assign(S, d.S); d.shapes.forEach((m, i) => Object.assign(A.shapes[i], m)); A.groups = d.groups; A.nextG = d.nextG;
+  if (document.activeElement) document.activeElement.blur();
+  lastTag = ''; dirty = true; renderList(); syncSettings(); rebuild();
+}
+function undo() { if (undoS.length) { redoS.push(snap()); restore(undoS.pop()); } }
+function redo() { if (redoS.length) { undoS.push(snap()); restore(redoS.pop()); } }
+$('undo').addEventListener('click', undo);
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase(), typing = e.target.matches && e.target.matches('input[type=text], input[type=number]');
+  if (e.key === 'Escape') { if (!$('cpop').hidden) closeColors(); else if (typing) e.target.blur(); else setSelection([]); return; }
+  if (!(e.ctrlKey || e.metaKey)) return;
+  if (k === 's') { e.preventDefault(); saveProject(); }
+  else if (k === 'g') { e.preventDefault(); e.shiftKey ? ungroupSelected() : groupSelected(); }
+  else if (k === 'a' && !typing) { e.preventDefault(); setSelection(A.shapes.map((_, i) => i)); }
+  else if (e.target.type === 'text') return;
+  else if (k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if (k === 'y') { e.preventDefault(); redo(); }
+});
+
+/* ======================================================================
+   Files: SVG, project, STL
+   ====================================================================== */
+function say(msg, bad) { $('status').textContent = $('status').title = msg; $('status').classList.toggle('bad', !!bad); }
+function loadSVG(text, name) {
+  let p; try { p = parseSVG(text); } catch (e) { console.error(e); say(`${name}: ${e.message}`, true); return false; }
+  A.svg = text; A.name = name.replace(/\.svg$/i, ''); A.version++; A.groups = {}; A.nextG = 1;
+  A.shapes = p.shapes.map(s => ({ ...s, h: 1, role: 'raise', group: '' }));
+  S.tx = S.ty = null; sel.clear(); openGroups.clear(); clearMeshes(); undoS = []; redoS = []; dirty = false;
+  groupByColor(); $('fname').textContent = $('fname').title = name; refit = true;
+  say(`${A.shapes.length} shapes in ${Object.keys(A.groups).length} color groups.` + (p.skipped.length ? ` Skipped: ${p.skipped.join(', ')}.` : ''), p.skipped.length > 0);
+  renderList(); rebuildNow(); return true;
+}
+const PROJECT_APP = 'svg-keychain-layers';
+function saveProject() {
+  const d = JSON.parse(snap());
+  saveBlob(new Blob([JSON.stringify({ app: PROJECT_APP, version: 1, name: A.name, svg: A.svg, ...d })], { type: 'application/json' }), `${slug(A.name)}_keychain.json`);
+  dirty = false; say('Project saved, with the SVG inside it.');
+}
+async function openProject(file) {
+  let d; try { d = JSON.parse(await file.text()); } catch (e) { say('That file could not be read as a project.', true); return; }
+  if (!d || d.app !== PROJECT_APP || !d.svg) { say('That file is not an SVG Keychain Layers project.', true); return; }
+  if (!loadSVG(d.svg, d.name + '.svg')) return;
+  if (!Array.isArray(d.shapes) || d.shapes.length !== A.shapes.length) { say('The artwork opened, but its saved heights and groups did not match it.', true); return; }
+  refit = true; restore(JSON.stringify({ S: d.S, shapes: d.shapes, groups: d.groups, nextG: d.nextG })); undoS = []; dirty = false;
+  say(`Opened ${file.name}.`);
+}
+const slug = s => (s || 'keychain').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'keychain';
+function saveBlob(blob, filename) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+async function openFiles(files) {
+  const f = [...files].find(f => /\.(svg|json)$/i.test(f.name) || f.type === 'image/svg+xml');
+  if (!f) { say('Drop an SVG or a saved project.', true); return; }
+  if (/\.json$/i.test(f.name)) openProject(f); else loadSVG(await f.text(), f.name);
+}
+$('pick').addEventListener('click', () => $('file').click());
+$('proj-open').addEventListener('click', () => $('proj-file').click());
+$('proj-save').addEventListener('click', saveProject);
+for (const id of ['file', 'proj-file']) $(id).addEventListener('change', e => { openFiles(e.target.files); e.target.value = ''; });
+addEventListener('dragover', e => { e.preventDefault(); $('app').classList.add('over'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('app').classList.remove('over'); });
+addEventListener('drop', e => { e.preventDefault(); $('app').classList.remove('over'); openFiles(e.dataTransfer.files); });
+addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+/* ---------- solids for export ---------- */
+function weld(pos) {                            // triangle soup → indexed, by exact 32-bit position
+  const map = new Map(), verts = [], tris = [];
+  for (let t = 0; t < pos.length; t += 9) {
+    const q = [];
+    for (let k = 0; k < 9; k += 3) {
+      const x = Math.fround(pos[t + k]), y = Math.fround(pos[t + k + 1]), z = Math.fround(pos[t + k + 2]), key = x + ',' + y + ',' + z;
+      let i = map.get(key); if (i === undefined) { i = verts.length / 3; map.set(key, i); verts.push(x, y, z); }
+      q.push(i);
+    }
+    if (q[0] !== q[1] && q[1] !== q[2] && q[0] !== q[2]) tris.push(...q);
+  }
+  return { verts, tris };
+}
+function checkMesh(pos) {                       // every edge must be shared by exactly two triangles, in opposite directions
+  const { verts, tris } = weld(pos), n = verts.length / 3, E = new Map(); let vol = 0, bad = 0;
+  for (let t = 0; t < tris.length; t += 3) {
+    const q = [tris[t], tris[t + 1], tris[t + 2]], [a, b, c] = q.map(i => [verts[3 * i], verts[3 * i + 1], verts[3 * i + 2]]);
+    vol += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+    for (let k = 0; k < 3; k++) { const key = q[k] * n + q[(k + 1) % 3]; E.set(key, (E.get(key) || 0) + 1); }
+  }
+  for (const [key, c] of E) { const a = Math.floor(key / n), b = key % n; if (c !== 1 || E.get(b * n + a) !== 1) bad++; }
+  return { triangles: tris.length / 3, badEdges: bad, volume: vol, ok: bad === 0 && vol > 0 };
+}
+const soupOf = (V, T) => Float32Array.from({ length: T.length * 3 }, (_, i) => V[T[Math.floor(i / 3)] * 3 + i % 3]);
+// Where two surfaces only just touch, the solid has two points in one place. An STL has no point numbers,
+// so a slicer would join them into a bad edge: pull each twin half a micron towards its own surface.
+function separateTwins(V, T) {
+  const at = new Map(), twins = new Map(), n = V.length / 3;
+  for (let i = 0; i < n; i++) { const k = Math.fround(V[3 * i]) + ',' + Math.fround(V[3 * i + 1]) + ',' + Math.fround(V[3 * i + 2]); if (at.has(k)) { twins.set(i, [0, 0, 0, 0]); twins.set(at.get(k), [0, 0, 0, 0]); } else at.set(k, i); }
+  if (!twins.size) return;
+  for (let t = 0; t < T.length; t += 3) for (let a = 0; a < 3; a++) {
+    const m = twins.get(T[t + a]); if (!m) continue;
+    for (let b = 1; b < 3; b++) { const q = T[t + (a + b) % 3]; for (let k = 0; k < 3; k++) m[k] += V[3 * q + k] - V[3 * T[t + a] + k]; }
+  }
+  for (const [i, m] of twins) { const L = Math.hypot(m[0], m[1], m[2]) || 1; for (let k = 0; k < 3; k++) V[3 * i + k] += m[k] / L * 0.0005; }
+}
+// The cap triangulator may drop a sliver thinner than a micron, leaving a pinhole: close any such loop.
+function patchHoles(w) {
+  const n = w.verts.length / 3, E = new Map(), T = w.tris;
+  for (let t = 0; t < T.length; t += 3) for (let k = 0; k < 3; k++) { const key = T[t + k] * n + T[t + (k + 1) % 3]; E.set(key, (E.get(key) || 0) + 1); }
+  const next = new Map();
+  for (const [key, c] of E) { const a = Math.floor(key / n), b = key % n; for (let k = c - (E.get(b * n + a) || 0); k > 0; k--) { if (!next.has(b)) next.set(b, []); next.get(b).push(a); } }
+  for (const start of [...next.keys()]) while (next.get(start).length) {
+    const loop = [start]; let v = next.get(start).pop();
+    while (v !== start && next.get(v) && next.get(v).length) { loop.push(v); v = next.get(v).pop(); }
+    for (let k = 1; k + 1 < loop.length; k++) T.push(loop[0], loop[k], loop[k + 1]);
+  }
+  return w;
+}
+function fuse(M, soups) {                       // union of closed solids → one clean triangle list
+  const parts = soups.filter(p => p.length).map(p => {
+    const w = patchHoles(weld(p));
+    let m; try { m = new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: new Float32Array(w.verts), triVerts: new Uint32Array(w.tris) })); }
+    catch (e) { console.error(e); throw new Error(`“${p.label || 'the base'}” could not be made solid. Try a slightly different size, gap or bevel.`); }
+    return m;
+  });
+  let out = M.Manifold.union(parts), pos;
+  for (const tol of [0, 0.002, 0.005]) {
+    if (tol) { const s = out.simplify(tol); out.delete(); out = s; }
+    const g = out.getMesh(), np = g.numProp, V = Float64Array.from({ length: g.vertProperties.length / np * 3 }, (_, i) => g.vertProperties[Math.floor(i / 3) * np + i % 3]);
+    pos = soupOf(V, g.triVerts);
+    if (checkMesh(pos).ok) break;
+    separateTwins(V, g.triVerts); pos = soupOf(V, g.triVerts);
+    if (checkMesh(pos).ok) break;
+  }
+  out.delete(); for (const p of parts) p.delete();
+  return pos;
+}
+function pieceSoups(i, z0, sink) {              // one closed solid per separate part of a shape
+  const p = G.pieces[i]; if (!p || !p.pos.length) return [];
+  return p.shapes.map(sh => { const pos = solid(sh, A.shapes[i].h, S.prof, S.bw, 0, S.bh, S.segs, sink).pos; for (let k = 2; k < pos.length; k += 3) pos[k] += z0; pos.label = A.shapes[i].name; return pos; });
+}
+async function buildWhole() {
+  const M = await manifoldReady; rebuildNow();
+  const sink = Math.min(0.2, S.baseH / 2);      // pieces reach a little into the base so everything fuses
+  return fuse(M, [G.basePos, ...A.shapes.flatMap((_, i) => pieceSoups(i, S.baseH, sink))]);
+}
+async function buildParts(by) {
+  const M = await manifoldReady; rebuildNow();
+  const parts = [{ name: 'base', pos: fuse(M, [G.basePos]) }], keys = by === 'color' ? colorKeys() : A.shapes.map(s => s.group), seen = new Map();
+  A.shapes.forEach((_, i) => { if (G.pieces[i] && G.pieces[i].pos.length) seen.set(keys[i], [...(seen.get(keys[i]) || []), i]); });
+  for (const [k, ids] of seen) parts.push({ name: by === 'color' ? `${colorName(k)}_${k.slice(1)}` : ids.length === 1 && membersOf(k).length === 1 ? A.shapes[ids[0]].name : A.groups[k].name, pos: fuse(M, ids.flatMap(i => pieceSoups(i, S.baseH, 0))) });
+  parts.forEach((p, i) => { p.file = `${slug(A.name)}_${String(i + 1).padStart(2, '0')}_${slug(p.name)}.stl`; });
+  return parts;
+}
+function toSTL(pos) {
+  const n = pos.length / 9, buf = new ArrayBuffer(84 + n * 50), dv = new DataView(buf), hdr = 'SVG Keychain Layers (mm)';
+  for (let i = 0; i < hdr.length; i++) dv.setUint8(i, hdr.charCodeAt(i));
+  dv.setUint32(80, n, true);
+  let o = 84;
+  for (let t = 0; t < n; t++) {
+    const b = t * 9, ax = pos[b], ay = pos[b + 1], az = pos[b + 2];
+    const ux = pos[b + 3] - ax, uy = pos[b + 4] - ay, uz = pos[b + 5] - az, vx = pos[b + 6] - ax, vy = pos[b + 7] - ay, vz = pos[b + 8] - az;
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1;
+    dv.setFloat32(o, nx / l, true); dv.setFloat32(o + 4, ny / l, true); dv.setFloat32(o + 8, nz / l, true); o += 12;
+    for (let k = 0; k < 9; k++) { dv.setFloat32(o, pos[b + k], true); o += 4; }
+    dv.setUint16(o, 0, true); o += 2;
+  }
+  return new Uint8Array(buf);
+}
+const CRC = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0; } return t; })();
+function zip(files) {                           // plain uncompressed zip
+  const enc = new TextEncoder(), out = [], dir = []; let off = 0, dirLen = 0;
+  const d = new Date(), time = d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1, date = (d.getFullYear() - 1980) << 9 | (d.getMonth() + 1) << 5 | d.getDate();
+  for (const { name, data } of files) {
+    const nm = enc.encode(name); let crc = 0xFFFFFFFF; for (const b of data) crc = CRC[(crc ^ b) & 255] ^ (crc >>> 8); crc = (crc ^ 0xFFFFFFFF) >>> 0;
+    const head = (central) => {
+      const h = new DataView(new ArrayBuffer(central ? 46 : 30)); let o = 0; const u2 = v => { h.setUint16(o, v, true); o += 2; }, u4 = v => { h.setUint32(o, v, true); o += 4; };
+      u4(central ? 0x02014b50 : 0x04034b50); if (central) u2(20); u2(20); u2(0x0800); u2(0); u2(time); u2(date); u4(crc); u4(data.length); u4(data.length); u2(nm.length); u2(0);
+      if (central) { u2(0); u2(0); u2(0); u4(0); u4(off); }
+      return new Uint8Array(h.buffer);
+    };
+    dir.push(head(true), nm); dirLen += 46 + nm.length; out.push(head(false), nm, data); off += 30 + nm.length + data.length;
+  }
+  const e = new DataView(new ArrayBuffer(22)); e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, dirLen, true); e.setUint32(16, off, true);
+  return new Blob([...out, ...dir, new Uint8Array(e.buffer)], { type: 'application/zip' });
+}
+async function exporting(fn) {
+  const b = ['ex-all', 'ex-color', 'ex-group']; for (const x of b) $(x).disabled = true;
+  say('Building the STL…'); await new Promise(r => setTimeout(r, 30));
+  try { await fn(); } catch (e) { console.error(e); say(/fetch|import|module/i.test(e.message) ? 'The export library could not load. Check the internet connection and reload the page.' : 'The STL could not be made: ' + e.message, true); }
+  for (const x of b) $(x).disabled = false;
+}
+$('ex-all').addEventListener('click', () => exporting(async () => {
+  const pos = await buildWhole(), c = checkMesh(pos), name = slug(A.name) + '.stl';
+  saveBlob(new Blob([toSTL(pos)], { type: 'model/stl' }), name);
+  say(c.ok ? `${name} saved. Watertight, ${c.triangles.toLocaleString()} triangles.` : `${name} saved, but ${c.badEdges} edges are not closed. Let the slicer repair it, or change the gap or bevel a little.`, !c.ok);
+}));
+for (const by of ['color', 'group']) $('ex-' + by).addEventListener('click', () => exporting(async () => {
+  const parts = await buildParts(by), bad = parts.filter(p => !checkMesh(p.pos).ok), name = `${slug(A.name)}_by_${by}.zip`;
+  saveBlob(zip(parts.map(p => ({ name: p.file, data: toSTL(p.pos) }))), name);
+  say(bad.length ? `${name} saved, but these are not fully closed: ${bad.map(p => p.name).join(', ')}.` : `${name} saved with ${parts.length} STL files, all watertight.`, bad.length > 0);
+}));
+
+window.__kc = { S, A, sel, G: () => G, loadSVG, rebuildNow, buildWhole, buildParts, checkMesh, toSTL, zip, camera, membersOf, renderList, meshes };
+syncSettings();
+loadSVG(SAMPLE, 'sample.svg');
+</script>
+</body>
+</html>

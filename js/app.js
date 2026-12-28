@@ -266,13 +266,16 @@ function switchView(view) {
   const isFair = view === 'fair';
   const isEvents = view === 'events';
   const isPapel = view === 'papel';
-  // The papel picado studio is a full page of its own: it gets the whole width and none of the toolbar.
+  const isLayers = view === 'layers';
+  const isTool = isPapel || isLayers;
+  // The keychain tools are full pages of their own: they get the whole width and none of the toolbar.
   document.getElementById('papel-view').classList.toggle('hidden', !isPapel);
-  document.getElementById('main-toolbar').classList.toggle('hidden', isPapel);
-  document.querySelector('main').classList.toggle('main-tool', isPapel);
-  if (isPapel) {
-    const frame = document.getElementById('papel-frame');
-    if (!frame.getAttribute('src')) frame.setAttribute('src', 'papel-picado/index.html?v=2026-11-08b');
+  document.getElementById('layers-view').classList.toggle('hidden', !isLayers);
+  document.getElementById('main-toolbar').classList.toggle('hidden', isTool);
+  document.querySelector('main').classList.toggle('main-tool', isTool);
+  if (isTool) {
+    const frame = document.getElementById(isPapel ? 'papel-frame' : 'layers-frame');
+    if (!frame.getAttribute('src')) frame.setAttribute('src', isPapel ? 'papel-picado/index.html?v=2026-11-08b' : 'keychain-layers/index.html?v=2026-12-28a');
     document.querySelector('.display-toggle').style.display = 'none';
     document.getElementById('stats-row').classList.add('hidden');
     document.getElementById('table-view').classList.add('hidden');
