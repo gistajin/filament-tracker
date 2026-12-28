@@ -82,6 +82,8 @@ main { position: relative; min-width: 0; min-height: 0; }
 .pop dt { font: 500 12px var(--font-num); white-space: nowrap; }
 .pop dd { margin: 0; }
 .pop p { margin: 4px 0 0; }
+#sel-gap-row label { white-space: nowrap; }
+#sel-gap-same { padding: 4px 7px; font-size: 12px; }
 #sel { padding: 12px 16px 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
 #sel-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .two { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
@@ -196,6 +198,7 @@ main { position: relative; min-width: 0; min-height: 0; }
             <dt>Ctrl+Z / Ctrl+Y</dt><dd>Undo / redo</dd>
             <dt>Ctrl+S</dt><dd>Save the project</dd>
             <dt>Bevel</dt><dd>The left side sets it for all raised shapes; the right side changes only the selected ones</dd>
+            <dt>Gap</dt><dd>The left side sets it for every shape; “Gap around” on the right changes only the selected ones</dd>
             <dt>Color square</dt><dd>Pick a color already in use to move the shape into that group, or choose any other color</dd>
             <dt>Drag the tab</dt><dd>Move the ring tab around the base</dd>
           </dl>
@@ -224,6 +227,7 @@ main { position: relative; min-width: 0; min-height: 0; }
         <div class="field"><label for="sel-h">Height above base</label><div class="num"><input type="number" id="sel-h" step="0.1" min="0"><span>mm</span></div><input type="range" id="sel-h-r" min="0" max="5" step="0.1" aria-label="Height above base"></div>
         <div class="two"><input type="text" id="sel-name" aria-label="Name" placeholder="Name"><button id="sel-color" title="Color" aria-label="Color" aria-haspopup="true"></button></div>
         <select id="sel-role" aria-label="What the shape is"><option value="" hidden>Mixed</option><option value="raise">Raised</option><option value="cut">Cut-out (base shows)</option><option value="hole">Hole through the base</option><option value="base">Base outline only</option><option value="off">Ignored</option></select>
+        <div class="field" id="sel-gap-row" title="Space around the selected shapes. If two neighbors both have a gap of their own, the one you changed last counts"><label for="sel-gap">Gap around</label><div class="num"><button id="sel-gap-same" title="Use the general gap again">Reset</button><input type="number" id="sel-gap" step="0.05" min="0"><span>mm</span></div><input type="range" id="sel-gap-r" min="0" max="1.5" step="0.05" aria-label="Gap around the selected shapes"></div>
         <select id="sel-bev" aria-label="Bevel of the selected shapes"><option value="" hidden>Bevel: mixed</option><option value="same">Bevel: same as the others</option><option value="round">Bevel: round</option><option value="chamfer">Bevel: chamfer</option><option value="cove">Bevel: cove</option><option value="none">Bevel: none</option></select>
         <div class="three" id="sel-bev-nums"><label>Width<input type="number" id="sel-bw" min="0" step="0.05"></label><label>Height<input type="number" id="sel-bh" min="0" step="0.05"></label><label>Segments<input type="number" id="sel-segs" min="1" step="1"></label></div>
         <div class="btns"><button id="grp">Group</button><button id="ungrp">Ungroup</button></div>
@@ -840,36 +844,54 @@ function outlines() {                          // every shape in mm, centred, y 
     return { paths, bbs: paths.map(boundsC), key };
   });
 }
+// The gap between two shapes: a gap of its own on either one beats the general one; if both have one, the last one set.
+const ownGap = s => s.gap != null && s.role === 'raise' && !isCut(s);
+function gapOf(a, b) {
+  const x = ownGap(a), y = ownGap(b);
+  return Math.max(0, x && y ? ((a.gapN || 0) > (b.gapN || 0) ? a.gap : b.gap) : x ? a.gap : y ? b.gap : S.gap);
+}
+let lastVis = null;
+const samePaths = (p, q) => p.length === q.length && p.every((a, i) => a.length === q[i].length && a.every((v, k) => v.X === q[i][k].X && v.Y === q[i][k].Y));
 function visibleRegions(O) {                   // what is left of each shape after the ones on top are cut out of it
-  const key = O.key + '|' + S.gap + S.whole + '|' + A.shapes.map(s => s.role === 'hole' ? 'h' + holeLedge() : isCut(s) ? 'c' : s.role[0]).join('');
+  const key = O.key + '|' + S.gap + S.whole + '|' + A.shapes.map(s => s.role === 'hole' ? 'h' + holeLedge() : isCut(s) ? 'c' : s.role[0] + (ownGap(s) ? s.gap + ':' + s.gapN : '')).join('');
   return cached('vis', key, () => {
-    const n = A.shapes.length, gap = Math.max(0, S.gap);
-    const cutter = A.shapes.map((s, i) => s.role === 'off' || s.role === 'base' ? null : s.role === 'hole' ? grow(O.paths[i], holeLedge()) : isCut(s) || !gap ? O.paths[i] : grow(O.paths[i], gap));
+    const n = A.shapes.length, own = A.shapes.map(ownGap), widest = Math.max(0, S.gap, ...A.shapes.filter(ownGap).map(s => s.gap));
+    const cutter = A.shapes.map((s, i) => s.role === 'off' || s.role === 'base' ? null : s.role === 'hole' ? grow(O.paths[i], holeLedge()) : O.paths[i]), grown = new Map();
+    const plain = j => A.shapes[j].role === 'hole' || isCut(A.shapes[j]);
+    const cutBy = (i, j, least = 0) => {        // what shape j takes away from shape i under it
+      const g = plain(j) ? 0 : Math.max(least, gapOf(A.shapes[i], A.shapes[j])); if (!g) return cutter[j];
+      const k = j + '|' + g; if (!grown.has(k)) grown.set(k, grow(O.paths[j], g)); return grown.get(k);
+    };
     const small = new Set(), tight = [], nears = [], core = [], out = A.shapes.map((s, i) => {
       if (s.role !== 'raise' || isCut(s)) return null;
       // Without a gap, neighbours overlap by a hair so they fuse instead of sharing an exact wall.
-      let p = gap ? O.paths[i] : grow(O.paths[i], 0.01, C.JoinType.jtMiter);
-      const over = [], near = [];
-      for (let j = i + 1; j < n; j++) if (cutter[j] && bbHit(O.bbs[i], O.bbs[j], Math.max(gap, holeLedge()) * CS + 20)) { over.push(...cutter[j]); near.push(j); }
+      const over = [], near = []; let touch = !S.gap;
+      for (let j = i + 1; j < n; j++) if (cutter[j] && bbHit(O.bbs[i], O.bbs[j], Math.max(widest, holeLedge()) * CS + 20)) { over.push(...cutBy(i, j)); near.push(j); if (!plain(j) && !gapOf(s, A.shapes[j])) touch = true; }
+      let p = touch ? grow(O.paths[i], 0.01, C.JoinType.jtMiter) : O.paths[i];
       p = over.length ? clip(p, over, C.ClipType.ctDifference) : union(p);
       nears[i] = near; return p;
     });
-    if (gap && S.whole) {                       // first the details the gap would destroy, then the ones that belong with them
+    if (widest && S.whole) {                       // first the details the gap would destroy, then the ones that belong with them
       const first = out.map((p, i) => p && nears[i].length ? keepDetails(i, p, 0.3) : p), seed = core.slice();
       first.forEach((p, i) => { out[i] = p && p === out[i] && nears[i].length && seed.length ? keepDetails(i, p, 0.5, seed) : p; });
     }
     out.small = small;
-    return out;
+    if (lastVis) out.forEach((p, i) => { const q = lastVis[i]; if (p && q && samePaths(p, q)) out[i] = q; });    // unchanged pieces need no rebuilding
+    return lastVis = out;
     // A detail too small for the gap (nothing wider than twice r mm would be left of it) touches its neighbours instead.
     function keepDetails(i, p, r, beside) {
-      const near = nears[i];
-      const cuts = near.flatMap(j => A.shapes[j].role === 'hole' || isCut(A.shapes[j]) ? cutter[j] : tight[j] ||= grow(O.paths[j], -0.01));
+      const near = nears[i], byHand = j => !plain(j) && (own[i] || own[j]);
+      // What counts as a detail does not change when a shape gets a smaller gap of its own.
+      const q = near.some(byHand) ? clip(O.paths[i], near.flatMap(j => cutBy(i, j, S.gap)), C.ClipType.ctDifference) : p;
+      const cuts = near.flatMap(j => plain(j) ? cutter[j] : tight[j] ||= grow(O.paths[j], -0.01));
       const parts = treeToShapes(union(clip(grow(O.paths[i], 0.01, C.JoinType.jtMiter), cuts, C.ClipType.ctDifference), true));
       let found = false; const res = [];
       for (const t of parts) {
-        const all = [toC(t.outer), ...t.holes.map(toC)], left = clip(p, all, C.ClipType.ctIntersection), area = C.Clipper.Area(all[0]) / CS ** 2;
-        if (Math.abs(area) < 0.05 || areaC(left) > 0.75 * areaC(all) || grow(left, -r).length || (beside && !clip(grow(all, 0.03), beside, C.ClipType.ctIntersection).length)) { res.push(...left); continue; }
-        found = true; res.push(...all); core.push(...all); small.add(i);
+        const all = [toC(t.outer), ...t.holes.map(toC)], left = clip(q, all, C.ClipType.ctIntersection), area = C.Clipper.Area(all[0]) / CS ** 2;
+        if (Math.abs(area) < 0.05 || areaC(left) > 0.75 * areaC(all) || grow(left, -r).length || (beside && !clip(grow(all, 0.03), beside, C.ClipType.ctIntersection).length)) { res.push(...(q === p ? left : clip(p, all, C.ClipType.ctIntersection))); continue; }
+        // Of the gaps, only the ones set by hand stay, as long as they leave at least half of the detail.
+        const hand = near.filter(byHand).flatMap(j => cutBy(i, j)), rest = hand.length ? clip(all, hand, C.ClipType.ctDifference) : all;
+        found = true; res.push(...(areaC(rest) > 0.5 * areaC(all) ? rest : all)); core.push(...all); small.add(i);
         for (const j of near) if (!small.has(j) && clip(grow(O.paths[j], 0.03), all, C.ClipType.ctIntersection).length) small.add(j);
       }
       return found ? union(res) : p;
@@ -1317,7 +1339,7 @@ function syncList() {
   }
   const ids = [...sel].sort((a, b) => a - b), none = !ids.length;
   $('sel-body').classList.toggle('off', none); $('sel-body').inert = none;
-  if (none) { closeColors(); $('sel-color').style.background = ''; $('sel-title').textContent = 'Nothing selected'; for (const k of ['sel-h', 'sel-name', 'sel-bw', 'sel-bh', 'sel-segs']) { $(k).value = ''; $(k).placeholder = k === 'sel-name' ? 'Name' : ''; } $('sel-bev').value = 'same'; $('sel-h').placeholder = ''; $('sel-role').value = 'raise'; return; }
+  if (none) { closeColors(); $('sel-color').style.background = ''; $('sel-title').textContent = 'Nothing selected'; for (const k of ['sel-h', 'sel-name', 'sel-gap', 'sel-bw', 'sel-bh', 'sel-segs']) { $(k).value = ''; $(k).placeholder = k === 'sel-name' ? 'Name' : ''; } $('sel-bev').value = 'same'; $('sel-h').placeholder = ''; $('sel-role').value = 'raise'; $('sel-gap-same').style.visibility = 'hidden'; return; }
   const g = common(ids, s => s.group), wholeGroup = g && ids.length > 1 && ids.length === membersOf(g).length;
   $('sel-title').textContent = ids.length === 1 ? '1 shape selected' : `${ids.length} shapes selected`;
   put($('sel-name'), ids.length === 1 ? A.shapes[ids[0]].name : wholeGroup ? A.groups[g].name : '');
@@ -1327,6 +1349,10 @@ function syncList() {
   const hr = $('sel-h-r'), hv = h ?? Math.max(...ids.map(i => A.shapes[i].h)); if (hv > +hr.max) hr.max = Math.ceil(hv * 1.5); put(hr, hv);
   $('sel-color').style.background = swatch(ids);
   $('sel-role').value = common(ids, s => s.role) ?? '';
+  const gp = common(ids, s => s.gap ?? S.gap), gr = $('sel-gap-r'), gv = gp ?? Math.max(...ids.map(i => A.shapes[i].gap ?? S.gap));
+  put($('sel-gap'), gp == null ? '' : +gp.toFixed(2)); $('sel-gap').placeholder = gp == null ? 'mixed' : ''; if (gv > +gr.max) gr.max = Math.ceil(gv * 1.5); put(gr, gv);
+  $('sel-gap-same').style.visibility = ids.some(i => A.shapes[i].gap != null) ? '' : 'hidden';
+  $('sel-gap-row').classList.toggle('off', !ids.some(i => A.shapes[i].role === 'raise'));
   $('sel-bev').value = common(ids, s => s.bev ? s.bev.prof : 'same') ?? '';
   for (const [id, k] of [['sel-bw', 'bw'], ['sel-bh', 'bh'], ['sel-segs', 'segs']]) { const v = common(ids, s => bevOf(s)[k]); put($(id), v ?? ''); $(id).placeholder = v == null ? 'mixed' : ''; }
   $('sel-bev-nums').classList.toggle('off', ids.every(i => bevOf(A.shapes[i]).prof === 'none'));
@@ -1387,6 +1413,13 @@ $('cpick').addEventListener('change', closeColors);
 addEventListener('pointerdown', e => { if (!$('cpop').contains(e.target) && !$('sel-color').contains(e.target)) closeColors(); }, true);
 $('list').addEventListener('scroll', closeColors);
 $('sel-role').addEventListener('change', e => { if (!e.target.value) return; pushUndo('role'); for (const i of sel) A.shapes[i].role = e.target.value; e.target.blur(); rebuild(); });
+for (const k of ['sel-gap', 'sel-gap-r']) $(k).addEventListener('input', e => {
+  const v = parseFloat(e.target.value); if (!isFinite(v) || v < 0 || !sel.size) return;
+  pushUndo('gap' + [...sel].join());
+  const n = 1 + Math.max(0, ...A.shapes.map(s => s.gapN || 0)); for (const i of sel) { A.shapes[i].gap = v; A.shapes[i].gapN = n; }
+  syncList(); rebuild();
+});
+$('sel-gap-same').addEventListener('click', () => { pushUndo('gapsame' + performance.now()); for (const i of sel) A.shapes[i].gap = A.shapes[i].gapN = null; syncList(); rebuild(); });
 // The first change to a shape's bevel gives it its own copy of the general one.
 const ownBevel = s => ({ prof: bevOf(s).prof, bw: bevOf(s).bw, bh: bevOf(s).bh, segs: bevOf(s).segs });
 $('sel-bev').addEventListener('change', e => {
@@ -1474,7 +1507,7 @@ $('shot').addEventListener('click', async () => {
 let undoS = [], redoS = [], lastTag = '', lastT = 0, holding = false;
 addEventListener('pointerdown', () => { holding = true; lastTag = ''; }, true);      // a new press starts a new step
 for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { holding = false; }, true);
-const snap = () => JSON.stringify({ S, shapes: A.shapes.map(({ name, color, group, h, role, bev }) => ({ name, color, group, h, role, bev: bev || null })), groups: A.groups, nextG: A.nextG });
+const snap = () => JSON.stringify({ S, shapes: A.shapes.map(({ name, color, group, h, role, bev, gap, gapN }) => ({ name, color, group, h, role, bev: bev || null, gap: gap ?? null, gapN: gapN ?? null })), groups: A.groups, nextG: A.nextG });
 function pushUndo(tag) {                        // one step per slider drag or typed number
   dirty = true; const t = performance.now();
   if (tag !== lastTag || (!holding && t - lastT > 800)) { undoS.push(snap()); redoS = []; if (undoS.length > 80) undoS.shift(); }
@@ -1507,7 +1540,7 @@ function say(msg, bad) { $('status').textContent = $('status').title = msg; $('s
 function loadSVG(text, name) {
   let p; try { p = parseSVG(text); } catch (e) { console.error(e); say(`${name}: ${e.message}`, true); return false; }
   A.svg = text; A.name = name.replace(/\.svg$/i, ''); A.version++; A.groups = {}; A.nextG = 1;
-  A.shapes = p.shapes.map(s => ({ ...s, h: 1, role: 'raise', group: '', bev: null }));
+  A.shapes = p.shapes.map(s => ({ ...s, h: 1, role: 'raise', group: '', bev: null, gap: null, gapN: null }));
   S.tx = S.ty = null; sel.clear(); openGroups.clear(); clearMeshes(); undoS = []; redoS = []; dirty = false;
   groupByColor(); $('fname').textContent = $('fname').title = name; refit = true;
   say(`${A.shapes.length} shapes in ${Object.keys(A.groups).length} color groups.` + (p.skipped.length ? ` Skipped: ${p.skipped.join(', ')}.` : ''), p.skipped.length > 0);
