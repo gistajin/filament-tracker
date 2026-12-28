@@ -969,12 +969,17 @@ function baseOutline(O) {                      // without the tab
   const key = O.key + '|' + [S.margin, S.notch, S.fill] + '|' + A.shapes.map(s => s.role === 'off' ? 0 : S.corner != null && s.role === 'raise' && !isCut(s) ? 2 : 1).join('') + (S.corner == null ? '' : [S.corner, S.bprof, S.bsides, S.bbw]);
   return cached('base', key, () => {
     const all = []; A.shapes.forEach((s, i) => { if (s.role !== 'off') all.push(...O.paths[i]); });
-    let b = grow(union(all), S.margin + S.notch);
+    let b = grow(union(all), Math.max(0, S.margin) + S.notch), least = null;
     if (S.notch > 0) b = grow(b, -S.notch);
     b = union(b);
     if (S.fill) b = union(b.filter(p => C.Clipper.Orientation(p)));
+    if (S.margin < 0) {                         // smaller than the artwork, but never nothing at all
+      const inset = m => grow(b, m, C.JoinType.jtMiter, MITER), some = q => areaC(q) > 20; let q = inset(S.margin);
+      if (!some(q)) { let lo = S.margin, hi = 0; for (let i = 0; i < 12; i++) { const m = (lo + hi) / 2; if (some(inset(m))) hi = m; else lo = m; } least = hi; q = inset(hi); }
+      if (q.length) b = q;
+    }
     const sq = b.map(p => C.Clipper.Orientation(p) ? squareCorners(p) : { path: p, radii: [] }), radii = sq.flatMap(q => q.radii).sort((x, y) => x - y);
-    let corner = radii.length ? radii[radii.length >> 1] : S.margin, limit = null;
+    let corner = radii.length ? radii[radii.length >> 1] : Math.max(0, S.margin), limit = null;
     if (S.corner != null) {
       const stand = []; A.shapes.forEach((s, i) => { if (s.role === 'raise' && !isCut(s)) stand.push(...O.paths[i]); });
       const q = roundCorners(union(sq.map(x => x.path)), S.corner, union(stand)); b = q.paths; corner = S.corner;
@@ -983,7 +988,7 @@ function baseOutline(O) {                      // without the tab
     // Balance point, so the automatic tab makes the keychain hang straight.
     let a = 0, mx = 0;
     for (const p of b) for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length], cr = p[i].X * q.Y - q.X * p[i].Y; a += cr; mx += (p[i].X + q.X) * cr; }
-    return { paths: b, cx: a ? mx / (3 * a) / CS : 0, corner, limit };
+    return { paths: b, cx: a ? mx / (3 * a) / CS : 0, corner, limit, least };
   });
 }
 function topAt(paths, x) {
@@ -1029,13 +1034,19 @@ function withTab(B) {
 }
 function buildGeometry() {
   const O = outlines(), stack = stacking(O), vis = visibleRegions(O, stack.on), B = baseOutline(O), T = withTab(B);
-  const notes = { reduced: [], islands: 0, corner: B.limit };
+  const notes = { reduced: [], islands: 0, corner: B.limit, least: B.least };
   // Pieces keep clear of the ring hole.
   let regions = vis;
   if (T.tab) {
     const keep = disc(T.tab.x, T.tab.y, T.tab.r + Math.max(0.4, S.bbw)), kb = boundsC([keep]);
     regions = vis.map((p, i) => p && p.length && bbHit(O.bbs[i], kb, 20) ? clip(p, [keep], C.ClipType.ctDifference) : p);
   }
+  // A base smaller than the artwork trims the pieces at its edge, so nothing hangs in the air.
+  if (S.margin < 0) regions = regions.map(p => {
+    if (!p || !p.length || areaC(clip(p, B.paths, C.ClipType.ctDifference)) < 1e-4) return p;
+    notes.trimmed = true; return clip(p, B.paths, C.ClipType.ctIntersection);
+  });
+  regions = regions.map((p, i) => { const c = A.shapes[i].cache; return p && c && c.reg !== p && samePaths(p, c.reg) ? c.reg : p; });    // the same as last time: nothing to rebuild
   const pieces = A.shapes.map((s, i) => {
     const reg = regions[i]; if (!reg) return null;
     const c = s.cache, bv = bevOf(s), flat = vis.small.has(i) ? 0.5 : 0, z = stack.z[i], under = z ? [...stack.on[i]] : [], bevelKey = [bv.prof, bv.bw, bv.bh, bv.segs, flat, z, ...under.map(stack.top)].join();
@@ -1227,6 +1238,8 @@ function rebuildNow() {
     if (G.notes.islands > 1) w.push(`Base is in ${G.notes.islands} loose parts: ${G.notes.holes ? 'a hole cuts it apart, or the margin is too small' : 'raise the margin'}`);
     const nr = G.notes.reduced; if (nr.length) w.push(`Bevel narrowed to fit: ${nr.slice(0, 2).join(', ')}${nr.length > 2 ? ` and ${nr.length - 2} more` : ''}`);
     if (G.notes.corner != null) w.push(`Corners rounded ${G.notes.corner.toFixed(1)} mm, the most that fits: raise the margin for more`);
+    if (G.notes.least != null) w.push(`Margin stopped at ${G.notes.least.toFixed(1)} mm: any less and no base is left`);
+    if (G.notes.trimmed) w.push('Shapes trimmed at the edge of the base');
     if (G.notes.baseBevel) w.push('Base bevel narrowed to fit');
     $('warn').textContent = w.join(' · '); $('warn').hidden = !w.length;
     if (refit || regrid) { applyTheme(); regrid = false; }
@@ -1496,7 +1509,7 @@ const FIELDS = [
   ['s-art', 'size', 'Size, longest side', 15, 100, 0.5, 'mm', 1, 'The base margin and the ring tab are added on top of this'],
   ['s-art', 'gap', 'Gap between shapes', 0, 1.5, 0.05, 'mm', 0, 'Smallest gap kept between shapes, where the base shows as a thin line. 0 lets them touch'],
   ['s-base', 'baseH', 'Height', 0.4, 6, 0.1, 'mm', 0.1, ''],
-  ['s-base', 'margin', 'Margin past the artwork', 0, 6, 0.1, 'mm', 0, ''],
+  ['s-base', 'margin', 'Margin past the artwork', -6, 6, 0.1, 'mm', -Infinity, 'Below 0 the base gets smaller than the artwork, and raised shapes are trimmed where they reach its edge'],
   ['s-base', 'corner', 'Corner roundness', 0, 15, 0.1, 'mm', 0, 'Radius of the corners of the base. 0 makes the corners between straight sides square'],
   ['s-base', 'notch', 'Fill narrow notches', 0, 6, 0.1, 'mm', 0, 'Rounds off tight inside corners of the outline'],
   ['s-bb', 'bbw', 'Width', 0, 2, 0.05, 'mm', 0, ''],
