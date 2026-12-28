@@ -732,8 +732,9 @@ function buildGeometry() {
    ====================================================================== */
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const view = $('view');
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const fullRatio = () => Math.min(devicePixelRatio, 2);
+renderer.setPixelRatio(fullRatio());
 view.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 5000);
@@ -779,7 +780,27 @@ function fitView(top) {
   camera.position.copy(sph.center).addScaledVector((top === true ? new THREE.Vector3(0, -0.001, 1) : new THREE.Vector3(0, -0.5, 0.86)).normalize(), d);
   controls.target.copy(sph.center); controls.update(); need = true;
 }
-(function loop() { requestAnimationFrame(loop); if (controls.update() || need) { need = false; renderer.render(scene, camera); } })();
+// If the computer is too busy to turn the view smoothly, draw fewer pixels while it moves and go back to
+// full sharpness as soon as it stops.
+let ease = 1, slow = 0, lastFrame = 0;
+const setRatio = v => { if (Math.abs(renderer.getPixelRatio() - v) > 0.01) renderer.setPixelRatio(v); };
+(function loop(now) {
+  requestAnimationFrame(loop);
+  const at = camera.position.clone(), turned = controls.update();
+  const moving = turned && at.distanceTo(camera.position) > at.distanceTo(controls.target) * 2e-4;   // not the last, invisible bit of glide
+  if (moving) {
+    if (lastFrame) {
+      slow = now - lastFrame > 40 ? slow + 1 : 0;
+      if (slow >= 4 && ease > 0.35) { ease *= 0.7; slow = 0; }
+    }
+    lastFrame = now; setRatio(fullRatio() * ease);
+  } else {
+    if (lastFrame) ease = Math.min(1, ease / 0.7);   // try a bit sharper next time
+    lastFrame = 0; slow = 0;
+    if (Math.abs(renderer.getPixelRatio() - fullRatio()) > 0.01) { setRatio(fullRatio()); need = true; }
+  }
+  if (turned || need) { need = false; renderer.render(scene, camera); }
+})(0);
 function geomOf(pos) {
   let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   if (pos.length) g = toCreasedNormals(g, THREE.MathUtils.degToRad(35));
