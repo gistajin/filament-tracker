@@ -713,6 +713,10 @@ function landing(ring, T, inset) {
   // Going around from a point that surely has its corner, keep the most points that follow each other; the few that
   // jumped (to the far side of something thin) wait at the one before them.
   const m = us.length, s0 = sure.length ? sure[0] : 0, w = us.map((_, i) => ((us[(s0 + i) % m] - us[s0]) % n + n) % n);
+  // The last points before the start can share its corner: they are a full turn along, not back at zero.
+  const len = i => Math.hypot(T[(i + 1) % n][0] - T[i % n][0], T[(i + 1) % n][1] - T[i % n][1]);
+  const walk = v => { let d = 0, u = us[s0]; const end = u + v; while (u < end - 1e-9 && d < 1) { const k = Math.floor(u), to = Math.min(end, k + 1); d += (to - u) * len(k); u = to; } return d; };
+  for (let i = m - 1; i > 0 && walk(w[i]) < 0.1; i--) w[i] = n;
   const ends = [], prev = new Array(m).fill(-1), keep = new Array(m).fill(false);
   for (let i = 0; i < m; i++) {
     let a = 0, b = ends.length; while (a < b) { const c = (a + b) >> 1; if (w[ends[c]] <= w[i]) a = c + 1; else b = c; }
@@ -720,7 +724,6 @@ function landing(ring, T, inset) {
   }
   for (let i = ends[ends.length - 1]; i >= 0; i = prev[i]) keep[i] = true;
   const out = new Array(m); let last = 0;
-  const len = i => Math.hypot(T[(i + 1) % n][0] - T[i % n][0], T[(i + 1) % n][1] - T[i % n][1]);
   for (let i = 0; i < m; i++) {
     const near = Math.floor(last + us[s0]) === Math.floor(w[i] + us[s0]) && (w[i] - last) * len(Math.floor(last + us[s0])) < 0.01;
     if (keep[i] && w[i] > last && !near) last = w[i];
