@@ -107,16 +107,25 @@ main { position: relative; min-width: 0; min-height: 0; }
 .r.g .nm { font-weight: 600; }
 .r .bd { font: 11px var(--font-num); color: var(--muted); }
 .r input[type=number] { width: 62px; padding: 3px 5px; font-size: 12px; }
-#sel-color { width: 38px; height: 28px; padding: 0; box-shadow: inset 0 0 0 3px var(--raise); }
-#cpop { position: fixed; z-index: 30; width: 230px; background: var(--raise); border: 1px solid var(--line); border-radius: 10px; padding: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.35); }
+#sel-color, #baseColor { width: 38px; height: 28px; padding: 0; box-shadow: inset 0 0 0 3px var(--raise); }
+#cpop { position: fixed; z-index: 30; width: 300px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; background: var(--raise); border: 1px solid var(--line); border-radius: 10px; padding: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.35); }
 #cpop h3 { margin: 0 4px 6px; font-size: 12.5px; }
-#cpop-list { max-height: 260px; overflow-y: auto; }
-#cpop-list button { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 9px; align-items: center; width: 100%; padding: 4px; border-color: transparent; background: none; text-align: left; }
-#cpop-list button:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
-#cpop-list button[aria-current="true"] { border-color: var(--sel); }
-#cpop-list i { width: 22px; height: 22px; border-radius: 5px; border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent); }
-#cpop-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#cpop-list small { color: var(--muted); font: 11px var(--font-num); }
+#cpop-list { max-height: 132px; overflow-y: auto; }
+#fil-list { height: 200px; overflow-y: auto; margin-top: 6px; }
+#cpop h3 + .fil-two { margin-top: 0; }
+#cpop h3:not(:first-child) { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.fil-two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+.fil-two select, #fil-find { width: 100%; min-width: 0; font-size: 12.5px; }
+#fil-find { margin-top: 6px; }
+#cpop .check { margin: 8px 4px 0; font-size: 12.5px; }
+#fil-none { margin: 10px 4px; font-size: 12.5px; color: var(--muted); }
+#fil-all { width: 100%; margin-top: 8px; }
+:is(#cpop-list, #fil-list) button { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 9px; align-items: center; width: 100%; padding: 4px; border-color: transparent; background: none; text-align: left; }
+:is(#cpop-list, #fil-list) button:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+:is(#cpop-list, #fil-list) button[aria-current="true"] { border-color: var(--sel); }
+:is(#cpop-list, #fil-list) i { width: 22px; height: 22px; border-radius: 5px; border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent); }
+:is(#cpop-list, #fil-list) span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#cpop-list, #fil-list) small { color: var(--muted); font: 11px var(--font-num); }
 .cother { display: flex; gap: 9px; align-items: center; margin-top: 8px; padding: 8px 4px 0; border-top: 1px solid var(--line); cursor: pointer; }
 .r .sw:hover { outline: 2px solid var(--sel); outline-offset: 1px; }
 .r.dim .nm, .r.dim .sw { opacity: .45; }
@@ -148,7 +157,7 @@ main { position: relative; min-width: 0; min-height: 0; }
     <div class="scroll">
       <section id="s-art"><h2>Artwork</h2></section>
       <section id="s-base">
-        <div class="h2row"><h2>Base</h2><input type="color" id="baseColor" title="Base color" aria-label="Base color"></div>
+        <div class="h2row"><h2>Base</h2><button id="baseColor" title="Base color" aria-label="Base color" aria-haspopup="true"></button></div>
       </section>
       <section id="s-bb"><h2>Base bevel</h2>
         <div class="seg" data-key="bprof"><button data-v="round">Round</button><button data-v="chamfer">Chamfer</button><button data-v="cove">Cove</button><button data-v="none">None</button></div>
@@ -202,7 +211,7 @@ main { position: relative; min-width: 0; min-height: 0; }
             <dt>Shapes over it</dt><dd>“Sit on top” keeps the selected shape whole and stands the shapes drawn over it on its surface</dd>
             <dt>Starts at</dt><dd>How far above the base a shape begins. 0 on a shape over a whole one makes it cut in again</dd>
             <dt>Gap</dt><dd>The left side sets it for every shape; “Gap around” on the right changes only the selected ones</dd>
-            <dt>Color square</dt><dd>Pick a color already in use to move the shape into that group, or choose any other color</dd>
+            <dt>Color square</dt><dd>Pick a color already in use to move the shape into that group, one of your filaments, or any other color</dd>
             <dt>Drag the tab</dt><dd>Move the ring tab around the base</dd>
           </dl>
           <h3>View</h3>
@@ -246,6 +255,13 @@ main { position: relative; min-width: 0; min-height: 0; }
 <div id="cpop" role="dialog" aria-label="Choose a color" hidden>
   <h3>Colors in this keychain</h3>
   <div id="cpop-list"></div>
+  <h3>Filaments, closest color first</h3>
+  <div class="fil-two"><select id="fil-src" aria-label="Which filaments"><option value="mine">My filaments</option><option value="bambu">Bambu Lab catalog</option></select><select id="fil-brand" aria-label="Brand"></select></div>
+  <div class="fil-two"><select id="fil-mat" aria-label="Material"></select><select id="fil-type" aria-label="Type"></select></div>
+  <input type="text" id="fil-find" placeholder="Search by name" aria-label="Search filaments">
+  <label class="check" title="Only filaments with at least one spool counted in your filament list"><input type="checkbox" id="fil-stock"> Only with spools in stock</label>
+  <div id="fil-list"></div>
+  <button id="fil-all" title="Give every color of the keychain, the base too, its closest filament from the list above">Match the whole keychain to this list</button>
   <label class="cother"><input type="color" id="cpick"> Another color…</label>
 </div>
 
@@ -291,7 +307,7 @@ const SAMPLE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260">
    ====================================================================== */
 const S = {
   size: 45, gap: 0.4, whole: true,
-  baseH: 2, margin: 2, corner: null, notch: 1, fill: true, baseColor: '#5c1226', printer: 'A1',
+  baseH: 2, margin: 2, corner: null, notch: 1, fill: true, baseColor: '#5c1226', fils: {}, printer: 'A1',
   bprof: 'round', bbw: 0.3, bbh: 0.3, bsegs: 1, bsides: 'both',
   prof: 'round', bw: 0.3, bh: 0.3, segs: 1,
   tab: true, hole: 4, rim: 2.5, tx: null, ty: null,      // tx/ty null = placed automatically, corner null = as round as the artwork makes it
@@ -389,7 +405,10 @@ function isHidden(node) {
   for (let n = node; n && n.nodeType === 1; n = n.parentNode) if (n.getAttribute('display') === 'none' || (n.style && n.style.display === 'none')) return true;
   return false;
 }
+// Filaments chosen for colors: S.fils[hex] = { b: brand, t: type, n: color name }.
+const filLabel = f => [f.n, f.t, /^bambu/i.test(f.b || '') ? '' : f.b].filter(Boolean).join(', ');
 function colorName(hex) {
+  const own = S.fils && S.fils[hex]; if (own) return filLabel(own);
   const hsl = {}; new THREE.Color(hex).getHSL(hsl, THREE.SRGBColorSpace);
   const h = hsl.h * 360, { s, l } = hsl;
   if (l < 0.1) return 'Black';
@@ -1329,8 +1348,9 @@ function colorKeys() {                          // shapes whose colors are nearl
   const reps = [];
   return A.shapes.map(s => {
     const c = parseInt(s.color.slice(1), 16), v = [c >> 16, c >> 8 & 255, c & 255];
-    let r = reps.find(r => Math.hypot(r.v[0] - v[0], r.v[1] - v[1], r.v[2] - v[2]) < 14);
-    if (!r) reps.push(r = { v, hex: s.color });
+    const own = !!S.fils[s.color];                // a chosen filament is never mixed up with one that looks alike
+    let r = reps.find(r => r.hex === s.color || !own && !r.own && Math.hypot(r.v[0] - v[0], r.v[1] - v[1], r.v[2] - v[2]) < 14);
+    if (!r) reps.push(r = { v, hex: s.color, own });
     return r.hex;
   });
 }
@@ -1414,7 +1434,7 @@ function syncList() {
   }
   const ids = [...sel].sort((a, b) => a - b), none = !ids.length;
   $('sel-body').classList.toggle('off', none); $('sel-body').inert = none;
-  if (none) { closeColors(); $('sel-color').style.background = ''; $('sel-title').textContent = 'Nothing selected'; for (const k of ['sel-h', 'sel-name', 'sel-z', 'sel-gap', 'sel-bw', 'sel-bh', 'sel-segs']) { $(k).value = ''; $(k).placeholder = k === 'sel-name' ? 'Name' : ''; } $('sel-bev').value = 'same'; $('sel-h').placeholder = ''; $('sel-role').value = 'raise'; $('sel-over').value = 'cut'; $('sel-gap-same').style.visibility = $('sel-z-auto').style.visibility = 'hidden'; return; }
+  if (none) { if (!forBase()) closeColors(); $('sel-color').style.background = ''; $('sel-title').textContent = 'Nothing selected'; for (const k of ['sel-h', 'sel-name', 'sel-z', 'sel-gap', 'sel-bw', 'sel-bh', 'sel-segs']) { $(k).value = ''; $(k).placeholder = k === 'sel-name' ? 'Name' : ''; } $('sel-bev').value = 'same'; $('sel-h').placeholder = ''; $('sel-role').value = 'raise'; $('sel-over').value = 'cut'; $('sel-gap-same').style.visibility = $('sel-z-auto').style.visibility = 'hidden'; return; }
   const g = common(ids, s => s.group), wholeGroup = g && ids.length > 1 && ids.length === membersOf(g).length;
   $('sel-title').textContent = ids.length === 1 ? '1 shape selected' : `${ids.length} shapes selected`;
   put($('sel-name'), ids.length === 1 ? A.shapes[ids[0]].name : wholeGroup ? A.groups[g].name : '');
@@ -1459,19 +1479,22 @@ function sceneColors() {                        // → [{ color, name, group, co
   if (!found.some(f => f.color === S.baseColor)) found.push({ color: S.baseColor, name: 'Base color', group: null, count: '' });
   return found;
 }
+let colorAnchor = null;                         // the square that opened the menu; the base's one colors the base
+const forBase = () => colorAnchor === $('baseColor');
 function openColors(anchor) {
-  const list = $('cpop-list'), ids = [...sel]; if (!ids.length) return;
+  const list = $('cpop-list'), ids = [...sel]; colorAnchor = anchor; if (!ids.length && !forBase()) return;
   list.textContent = '';
-  const color = common(ids, s => s.color), group = common(ids, s => s.group);
+  const color = forBase() ? S.baseColor : common(ids, s => s.color), group = forBase() ? null : common(ids, s => s.group);
   for (const c of sceneColors()) {
     const b = document.createElement('button'), sw = document.createElement('i'), nm = document.createElement('span'), n = document.createElement('small');
     sw.style.background = c.color; nm.textContent = c.name; n.textContent = c.count; b.append(sw, nm, n);
-    b.title = c.group ? `Use this color and move into “${c.name}”` : 'Use this color';
+    b.title = c.group && !forBase() ? `Use this color and move into “${c.name}”` : 'Use this color';
     b.setAttribute('aria-current', c.color === color && (!c.group || c.group === group));
     b.addEventListener('click', () => { closeColors(); useColor(c); });
     list.append(b);
   }
   $('cpick').value = color || A.shapes[ids[0]].color;
+  askFilaments(); showFilaments();
   const p = $('cpop'); p.hidden = false;
   const r = anchor.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight;
   p.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
@@ -1480,6 +1503,7 @@ function openColors(anchor) {
 function closeColors() { $('cpop').hidden = true; }
 function useColor(c) {
   pushUndo('pal' + performance.now());
+  if (forBase()) { S.baseColor = c.color; syncSettings(); if (G) drawModel(); return; }
   if (c.group) {
     const there = membersOf(c.group);           // a lone shape becomes a group named after its color
     if (there.length === 1 && !sel.has(there[0])) A.groups[c.group].name = c.name;
@@ -1487,10 +1511,102 @@ function useColor(c) {
   for (const i of sel) { A.shapes[i].color = c.color; if (c.group) A.shapes[i].group = c.group; }
   dropEmptyGroups(); if (G) drawModel(); renderList();
 }
-$('sel-color').addEventListener('click', e => { $('cpop').hidden ? openColors(e.currentTarget) : closeColors(); });
-$('cpick').addEventListener('input', e => { pushUndo('color' + [...sel].join()); for (const i of sel) A.shapes[i].color = e.target.value; if (G) drawModel(); syncList(); });
+for (const k of ['sel-color', 'baseColor']) $(k).addEventListener('click', e => { const same = colorAnchor === e.currentTarget; !$('cpop').hidden && same ? closeColors() : openColors(e.currentTarget); });
+$('cpick').addEventListener('input', e => { pushUndo('color' + (forBase() ? 'base' : [...sel].join())); if (forBase()) { S.baseColor = e.target.value; syncSettings(); } else for (const i of sel) A.shapes[i].color = e.target.value; if (G) drawModel(); syncList(); });
 $('cpick').addEventListener('change', closeColors);
-addEventListener('pointerdown', e => { if (!$('cpop').contains(e.target) && !$('sel-color').contains(e.target)) closeColors(); }, true);
+addEventListener('pointerdown', e => { if (!$('cpop').contains(e.target) && !(colorAnchor && colorAnchor.contains(e.target))) closeColors(); }, true);
+/* ---------- filaments: the list kept in the Filament Tracker this page sits in, or Bambu Lab's own colors ---------- */
+const BAMBU_COLORS = {"PLA Basic":["Orange|ff6a13","Pumpkin Orange|ff9016","Blue Gray|5b6579","Cobalt Blue|0056b8","Turquoise|00b1b7","Cyan|0086d6","Blue|0a2989","Gray|8e9089","Silver|a6a9aa","Light Gray|d1d3d5","Dark Gray|545454","Mistletoe Green|3f8e43","Bright Green|becf00","Bambu Green|00ae42","Black|000000","Arctic Whisper|9cdbd9","Solar Breeze|e94b3c","Ocean to Meadow|307fe2","Pink Citrus|f78f77","Mint Lime|b6ff43","Blueberry Bubblegum|6fcaef","Dusk Glare|ce4406","Cotton Candy Cloud|e7c1d5","Brown|9d432c","Cocoa Brown|6f5034","Beige|f7e6de","Pink|f55a74","Indigo Purple|482960","Purple|5e43b7","Magenta|ec008c","Red|c12e1f","Maroon Red|9d2235","Hot Pink|f5547c","Jade White|ffffff","Yellow|f4ee2a","Sunflower Yellow|fec600","Bronze|847d48","Gold|e4bd68"],"PLA Matte":["Mandarin Orange|f99963","Sky Blue|56b7e6","Marine Blue|0078bf","Ice Blue|a3d8e1","Dark Blue|042f56","Nardo Gray|757575","Ash Gray|9b9ea0","Apple Green|c2e189","Grass Green|61c680","Dark Green|68724d","Charcoal|000000","Dark Chocolate|4d3324","Latte Brown|d3b7a7","Dark Brown|7d6556","Caramel|ae835b","Sakura Pink|e8afcf","Lilac Purple|ae96d4","Scarlet Red|de4343","Terracotta|b15533","Plum|950051","Dark Red|bb3d43","Ivory White|ffffff","Bone White|cbc6b8","Lemon Yellow|f7d959","Desert Tan|e8dbb7"],"PLA Silk":["Blue|147bd1","Silver|eaeceb","Green|4ce4a0","Copper|5e4b3c","Pink|eeb1c1","Purple|854ce4","Gilded Rose|ff9425","Midnight Blaze|0047bb","Neon City|0047bb","Blue Hawaii|418fde","Velvet Eclipse (Black-Red)|000000","White|ffffff","Gold|e5b03d","South Beach|f772a4","Aurora Purple|7f3696","Dawn Radiance|ec984c","Mystic Magenta|720062","Phantom Blue|00629b"],"PLA Silk+":["Baby Blue|a8c6ee","Blue|008bda","Titan Gray|5f6367","Silver|c8c8c8","Candy Green|018814","Mint|96dcb9","Purple|8671cb","Candy Red|d02727","Rose Gold|ba9594","Pink|f7ada6","White|ffffff","Champagne|f3cfb2","Gold|f4a925"],"PLA Marble":["White Marble|f7f3f0","Red Granite|ad4e38"],"PLA Sparkle":["Royal Purple Sparkle|483d8b","Slate Gray Sparkle|8e9089","Alpine Green Sparkle|3f5443","Onyx Black Sparkle|2d2b28","Crimson Red Sparkle|792b36","Classic Gold Sparkle|cea629"],"PLA Tough":["Orange|ff7f41","Light Blue|0085ad","Lavender Blue|6667ab","Gray|515a6c","Silver|898d8d","Pine Green|00482b","Black|25282a","Vermilion Red|dd3c22","White|f9f7f4","Yellow|fedb00"],"PLA Aero":["Gray|cdceca","Black|000000","White|ffffff"],"PLA Glow":["Glow Orange|ff9d5b","Glow Blue|7ac0e9","Glow Green|a1ffac","Glow Pink|f17b8f","Glow Yellow|f8ff80"],"PLA Dynamic":["UV Color Changing - White to Coral|ffffff"],"PLA Galaxy":["Purple|594177","Green|3b665e","Nebulae|424379","Brown|684a43"],"PLA Wood":["Classic Birch|918669","Black Walnut|4f3f24","Clay Brown|995f11","Rosewood|4c241c","White Oak|d6cca3","Ochre Yellow|c98935"],"PLA-CF":["Royal Blue|2842ad","Jeans Blue|6e88bc","Lava Gray|4d5054","Matcha Green|5c9748","Black|000000","Iris Purple|69398e","Burgundy Red|951e23"],"ABS":["Orange|ff6a13","Blue|0a2ca5","Azure|489fdf","Navy Blue|0c2340","Mint|7ae1bf","Silver|87909a","Bambu Green|00ae42","Olive|789d4a","Black|000000","Lavender|7248bd","Purple|af1685","Red|d32941","White|ffffff","Yellow|fce900","Tangerine Yellow|ffc72c","Beige|dfd1a7"],"ASA":["Blue|2140b4","Gray|8a949e","Green|00a6a0","Black|000000","Red|e02928","White|fffaf2"],"ASA Aero":["White|f5f1dd"],"ABS-GF":["Orange|f48438","Blue|0c3b95","Gray|c6c6c6","Green|61bf36","Black|000000","Red|e83100","White|ffffff","Yellow|ffe133"],"ASA-CF":["Black|000000"],"PETG Translucent":["Translucent Orange|ff911a","Translucent Light Blue|61b0ff","Clear|000000","Translucent Gray|8e8e8e","Translucent Olive|748c45","Translucent Teal|77edd7","Translucent Brown|c9a381","Translucent Purple|d6abff","Translucent Pink|f9c1bd"],"PETG HF":["Orange|f75403","Blue|002e96","Lake Blue|1f79e5","Gray|adb1b2","Dark Gray|515151","Green|00ae42","Lime Green|6ee53c","Forest Green|39541a","Black|000000","Peanut Brown|875718","Red|bc0900","White|ffffff","Yellow|ffd00b","Cream|f9dfb9"],"PETG-CF":["Indigo Blue|324585","Titan Gray|565656","Malachite Green|16b08e","Black|000000","Violet Purple|583061","Brick Red|9f332a"],"TPU 95A HF":["Blue|0072ce","Gray|898d8d","Black|101820","Red|c8102e","White|ffffff","Yellow|f3e600"],"TPU 95A":["Black|000000","White|ffffff"],"TPU for AMS":["Blue|5898dd","Gray|939393","Neon Green|90ff1a","Black|000000","Red|ed0000","White|ffffff","Yellow|f9ef41"],"PLA Lite":["Black|000000","Yellow|efe255","White|ffffff","Cyan|4dafda","Red|c6001a","Gray|999d9d","Blue|004ea8","Sunflower Yellow|ffb549","Green|00bb31","Orange|ff671f","Matte Beige|ecc3b2","Cocoa Brown|745335","Dark Gray|8c8b8c"],"PLA Translucent":["Red|b50011","Cherry Pink|f5b6cd","Orange|f74e02","Mellow Yellow|f5dbab","Light Jade|96d8af","Ice Blue|b8cde9","Blue|0047bb","Teal|009fa1","Purple|8344b0","Lavender|b8acd6"],"TPU 90A":["Black|000000","White|ffffff","Frozen|40b6e4","Blaze|d21b3c","Crystal Blue|7eb4e1","Quicksilver|9ea2a2","Grape Jelly|d6abff","Cocoa Brown|5c4738"],"TPU 85A":["Neon Orange|f68b1b","Light Cyan|c3e2d6","Rose Beige/Flesh|f3cfb2","Black|000000","Lime Green|cdea80"],"PLA Tough+":["Black|000000","Gray|afb1ae","Silver|959698","White|ffffff","Orange|dc3a27","Yellow|f4d53f","Cyan|009bd8"],"PLA Metal":["Iron Gray Metallic|43403d","Iridium Gold Metallic|b39b84","Oxide Green Metallic|1d7c6a","Cobalt Blue Metallic|39699e","Copper Brown Metallic|aa6443"],"PETG Basic":["Black|000000","White|ffffff","Gray|7f7e83","Yellow|fce300","Red|d6001c","Reflex Blue|001489","Dark Brown|4f2c1d","Green|009639","Orange|ff671f","Pine Green|034638","Navy Blue|0086d6","Misty Blue|688197","Dark Beige|dbc8b6","Purple|8a75d1","Sunflower Yellow|ffb81c","Bright Green|97d700","Hot Pink|f277c6"],"PLA Pure":["Pure White|ffffff","Absolute Black|000000","Milky Pink|f7ced7","Baby Blue|a4dbe8","Apricot|ffb673"],"PETG Matte":["White|ffffff","Black|000000","Lime|c0df16","Gray|7f7e83","Pink|fabbcb","Baby Blue|b9d9eb","Rose Beige|f0bda5","Violet|a7a4e0","Avocado Green|bce194","Yellow|ffd100","Dark Blue|003087","Cyan|00a9e0","Red|d6001c","Orange|ff671f","Turquoise|00c7b1","Hot Pink|ef4a81","Caramel|bf9474"],"PLA Palette":["Cyan|0090da","Magenta|e24585","Yellow|fce300","White|ffffff","Key|000000"]};
+const FIL = { mine: [], bambu: Object.entries(BAMBU_COLORS).flatMap(([t, L]) => L.map(q => { const [n, h] = q.split('|'); return { b: 'Bambu Lab', t, n, hex: '#' + h }; })) };
+const pick = { src: '', b: '', m: 'PLA', t: '', q: '', stock: false };
+const material = t => { const m = /(?:^|[^a-z])(PLA|PETG|PET|ABS|ASA|TPU|PC|PVA|PA|PP)(?![a-z])/i.exec(t); return m ? m[1].toUpperCase() : 'Other'; };
+function askFilaments() { if (parent !== window) try { parent.postMessage({ type: 'filaments?' }, location.origin); } catch (e) { /* opened as a file: only the catalog */ } }
+addEventListener('message', e => {
+  if (e.source !== parent || e.origin !== location.origin || !e.data || e.data.type !== 'filaments' || !Array.isArray(e.data.list)) return;
+  const was = JSON.stringify(FIL.mine);
+  FIL.mine = e.data.list.filter(f => f && /^#[0-9a-f]{6}$/i.test(f.color)).map(f => ({ b: String(f.brand || ''), t: String(f.type || 'Other'), n: String(f.colorname || ''), hex: f.color.toLowerCase(), stock: parseInt(f.qty) > 0 }));
+  if (!$('cpop').hidden && JSON.stringify(FIL.mine) !== was) showFilaments();
+});
+askFilaments();
+const lab = hex => {
+  const [r, g, b] = [1, 3, 5].map(k => { const v = parseInt(hex.slice(k, k + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  const [x, y, z] = [(0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047, 0.2126729 * r + 0.7151522 * g + 0.072175 * b, (0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883].map(t => t > 0.008856452 ? Math.cbrt(t) : t * 7.787037 + 4 / 29);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+};
+function colorDiff([L1, a1, b1], [L2, a2, b2]) {    // CIEDE2000: how different two colors look to the eye
+  const R = Math.PI / 180, c7 = ((Math.hypot(a1, b1) + Math.hypot(a2, b2)) / 2) ** 7, g = 1.5 - 0.5 * Math.sqrt(c7 / (c7 + 25 ** 7));
+  const C1 = Math.hypot(a1 * g, b1), C2 = Math.hypot(a2 * g, b2), deg = (y, x) => (x || y) ? (Math.atan2(y, x) / R + 360) % 360 : 0, h1 = deg(b1, a1 * g), h2 = deg(b2, a2 * g);
+  let dh = C1 * C2 ? h2 - h1 : 0; if (dh > 180) dh -= 360; if (dh < -180) dh += 360;
+  const H = !(C1 * C2) ? h1 + h2 : Math.abs(h1 - h2) <= 180 ? (h1 + h2) / 2 : (h1 + h2 + (h1 + h2 < 360 ? 360 : -360)) / 2;
+  const L = (L1 + L2) / 2, C = (C1 + C2) / 2, dH = 2 * Math.sqrt(C1 * C2) * Math.sin(dh / 2 * R);
+  const T = 1 - 0.17 * Math.cos((H - 30) * R) + 0.24 * Math.cos(2 * H * R) + 0.32 * Math.cos((3 * H + 6) * R) - 0.2 * Math.cos((4 * H - 63) * R);
+  const l = (L2 - L1) / (1 + 0.015 * (L - 50) ** 2 / Math.sqrt(20 + (L - 50) ** 2)), c = (C2 - C1) / (1 + 0.045 * C), h = dH / (1 + 0.015 * C * T);
+  return Math.sqrt(l * l + c * c + h * h - Math.sin(60 * Math.exp(-(((H - 275) / 25) ** 2)) * R) * 2 * Math.sqrt(C ** 7 / (C ** 7 + 25 ** 7)) * c * h);
+}
+const closest = (hex, list) => { const a = lab(hex); return list.map(f => [colorDiff(a, lab(f.hex)), f]).sort((x, y) => x[0] - y[0]).map(x => x[1]); };
+const filSource = () => pick.src || (FIL.mine.length ? 'mine' : 'bambu');
+let shown = [];
+function showFilaments() {                      // fills the menus and the list from the current filter
+  const src = filSource(), all = FIL[src], uniq = f => [...new Set(all.filter(x => !pick.b || x.b === pick.b).map(f))].sort();
+  const menu = (id, k, first, list) => { const el = $(id); if (pick[k] && !list.includes(pick[k])) pick[k] = ''; el.replaceChildren(new Option(first, ''), ...list.map(v => new Option(v, v))); el.value = pick[k]; };
+  $('fil-src').value = src;
+  menu('fil-brand', 'b', 'All brands', [...new Set(all.map(f => f.b).filter(Boolean))].sort());
+  menu('fil-mat', 'm', 'All materials', uniq(f => material(f.t)));
+  menu('fil-type', 't', pick.m ? `All ${pick.m}` : 'All types', uniq(f => f.t).filter(t => !pick.m || material(t) === pick.m));
+  $('fil-stock').checked = pick.stock && src === 'mine'; $('fil-stock').disabled = src !== 'mine'; $('fil-stock').parentNode.style.opacity = src === 'mine' ? '' : 0.45;
+  const words = pick.q.toLowerCase().split(/\s+/).filter(Boolean), seen = new Set(), now = forBase() ? S.baseColor : sel.size ? A.shapes[[...sel][0]].color : '#808080', used = S.fils[now];
+  shown = all.filter(f => {
+    const id = f.b + f.t + f.n + f.hex, text = `${f.b} ${f.t} ${f.n}`.toLowerCase();
+    if ((pick.b && f.b !== pick.b) || (pick.m && material(f.t) !== pick.m) || (pick.t && f.t !== pick.t) || (pick.stock && src === 'mine' && !f.stock) || !words.every(w => text.includes(w)) || seen.has(id)) return false;
+    seen.add(id); return true;
+  });
+  const list = $('fil-list'); list.replaceChildren();
+  for (const f of closest(now, shown)) {
+    const b = document.createElement('button'), sw = document.createElement('i'), nm = document.createElement('span'), ty = document.createElement('small');
+    sw.style.background = f.hex; nm.textContent = f.n || f.hex; ty.textContent = pick.t ? (/^bambu/i.test(f.b) ? '' : f.b) : f.t; b.append(sw, nm, ty); b.title = `${f.b} ${f.t} ${f.n}`.trim();
+    b.setAttribute('aria-current', !!used && filLabel(used) === filLabel(f));
+    b.addEventListener('click', () => { closeColors(); useFilament(f); });
+    list.append(b);
+  }
+  if (!shown.length) { const p = document.createElement('p'); p.id = 'fil-none'; p.textContent = src === 'mine' && !all.length ? 'Your list was not found. Open this tool inside your Filament Tracker, or use the Bambu Lab catalog.' : 'No filament matches these filters.'; list.append(p); }
+  $('fil-all').disabled = !shown.length || !A.shapes.length;
+}
+for (const [id, k] of [['fil-src', 'src'], ['fil-brand', 'b'], ['fil-mat', 'm'], ['fil-type', 't']]) $(id).addEventListener('change', e => { pick[k] = e.target.value; if (k === 'm') pick.t = ''; showFilaments(); $('fil-list').scrollTop = 0; });
+$('fil-find').addEventListener('input', e => { pick.q = e.target.value; showFilaments(); $('fil-list').scrollTop = 0; });
+$('fil-stock').addEventListener('change', e => { pick.stock = e.target.checked; showFilaments(); });
+// Two filaments can have the very same hex (matte and basic black): the second gets a shade nobody can see, to stay apart.
+function claimColor(f) {
+  const same = q => q && filLabel(q) === filLabel(f), inUse = new Set([S.baseColor, ...A.shapes.map(s => s.color)]);
+  const old = Object.keys(S.fils).find(h => same(S.fils[h]) && inUse.has(h)); if (old) return old;
+  let v = parseInt(f.hex.slice(1), 16), hex = f.hex; const step = (v & 255) > 127 ? -1 : 1;
+  while (S.fils[hex] && !same(S.fils[hex]) && inUse.has(hex)) { v += step; hex = '#' + v.toString(16).padStart(6, '0'); }
+  S.fils = { ...S.fils, [hex]: { b: f.b, t: f.t, n: f.n } }; return hex;
+}
+const PLAIN_NAME = /^(Black|White|Gray|Cream|Maroon|Red|Brown|Orange|Yellow|Green|Teal|Blue|Purple|Pink)( \d+)?$/;
+function nameGroups(before) {                   // groups still called after their color get the filament's name
+  for (const g of new Set(A.shapes.map(s => s.group))) {
+    const ids = membersOf(g), color = A.shapes[ids[0]].color, was = A.groups[g].name;
+    if (ids.length > 1 && S.fils[color] && ids.every(i => A.shapes[i].color === color) && ids.some(i => before[i] !== color) && (PLAIN_NAME.test(was) || Object.values(S.fils).some(f => filLabel(f) === was))) A.groups[g].name = filLabel(S.fils[color]);
+  }
+}
+const usedFilaments = () => [...new Set([S.baseColor, ...A.shapes.filter((s, i) => G && G.pieces[i] && G.pieces[i].pos.length).map(s => s.color)])].map(h => S.fils[h]).filter(Boolean);
+function presetHint() {                         // the 3MF carries PLA settings
+  const other = [...new Set(usedFilaments().filter(f => material(f.t) !== 'PLA').map(f => f.t))];
+  return other.length ? ` The 3MF is set up for PLA Basic: choose the ${other.join(' and ')} preset in your slicer before printing.` : '';
+}
+function useFilament(f) {
+  pushUndo('fil' + performance.now()); const before = A.shapes.map(s => s.color), hex = claimColor(f);
+  if (forBase()) S.baseColor = hex; else { for (const i of sel) A.shapes[i].color = hex; nameGroups(before); }
+  if (G) drawModel(); renderList(); syncSettings(); say(`${filLabel(f)}.${presetHint()}`, !!presetHint());
+}
+$('fil-all').addEventListener('click', () => {
+  if (!shown.length) return; closeColors(); pushUndo('filall' + performance.now());
+  const keys = colorKeys(), before = A.shapes.map(s => s.color), base = S.baseColor, to = new Map();
+  for (const k of new Set([base, ...keys])) to.set(k, claimColor(closest(k, shown)[0]));
+  A.shapes.forEach((s, i) => { s.color = to.get(keys[i]); }); S.baseColor = to.get(base); nameGroups(before);
+  if (G) drawModel(); renderList(); syncSettings();
+  const n = new Set(to.values()).size; say(`${to.size} colors matched to ${n} filament${n === 1 ? '' : 's'}.${n < to.size ? ' Some colors now share one.' : ''}${presetHint()}`, !!presetHint());
+});
 $('list').addEventListener('scroll', closeColors);
 $('sel-role').addEventListener('change', e => { if (!e.target.value) return; pushUndo('role'); for (const i of sel) A.shapes[i].role = e.target.value; e.target.blur(); rebuild(); });
 for (const k of ['sel-z', 'sel-z-r']) $(k).addEventListener('input', e => {
@@ -1572,14 +1688,13 @@ function syncSettings() {
     put($(key), v); put(r, v);
   }
   for (const s of document.querySelectorAll('.seg[data-key]')) for (const b of s.children) b.setAttribute('aria-pressed', b.dataset.v === S[s.dataset.key]);
-  $('fill').checked = S.fill; $('whole').checked = S.whole; $('tab').checked = S.tab; put($('baseColor'), S.baseColor); $('printer').value = BAMBU[S.printer] ? S.printer : 'A1';
+  $('fill').checked = S.fill; $('whole').checked = S.whole; $('tab').checked = S.tab; $('baseColor').style.background = S.baseColor; $('printer').value = BAMBU[S.printer] ? S.printer : 'A1';
   for (const [k, on] of [['bbw', S.bprof !== 'none'], ['bbh', S.bprof !== 'none'], ['bsegs', S.bprof === 'round' || S.bprof === 'cove'], ['bw', S.prof !== 'none'], ['bh', S.prof !== 'none'], ['segs', S.prof === 'round' || S.prof === 'cove'], ['hole', S.tab], ['rim', S.tab], ['tx', S.tab], ['ty', S.tab]]) document.querySelector(`[data-f=${k}]`).classList.toggle('off', !on);
   document.querySelector('[data-key=bsides]').classList.toggle('off', S.bprof === 'none');
 }
 for (const s of document.querySelectorAll('.seg[data-key]')) s.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; pushUndo('seg' + performance.now()); S[s.dataset.key] = b.dataset.v; syncSettings(); rebuild(); });
 for (const k of ['fill', 'tab', 'whole']) $(k).addEventListener('change', e => { pushUndo(k); S[k] = e.target.checked; rebuild(); });
 $('printer').addEventListener('change', e => { S.printer = e.target.value; dirty = true; });
-$('baseColor').addEventListener('input', e => { pushUndo('basecolor'); S.baseColor = e.target.value; if (G) drawModel(); });
 $('tab-auto').addEventListener('click', () => { pushUndo('auto'); S.tx = S.ty = null; rebuild(); });
 $('fit').addEventListener('click', () => { applyTheme(); fitView(); });
 $('top').addEventListener('click', () => fitView(true));
@@ -1626,6 +1741,7 @@ function say(msg, bad) { $('status').textContent = $('status').title = msg; $('s
 function loadSVG(text, name) {
   let p; try { p = parseSVG(text); } catch (e) { console.error(e); say(`${name}: ${e.message}`, true); return false; }
   A.svg = text; A.name = name.replace(/\.svg$/i, ''); A.version++; A.groups = {}; A.nextG = 1;
+  S.fils = {};
   A.shapes = p.shapes.map(s => ({ ...s, h: 1, role: 'raise', group: '', bev: null, gap: null, gapN: null, z: null, over: null }));
   S.tx = S.ty = null; sel.clear(); openGroups.clear(); clearMeshes(); undoS = []; redoS = []; dirty = false;
   groupByColor(); $('fname').textContent = $('fname').title = name; refit = true;
@@ -1643,7 +1759,7 @@ async function openProject(file) {
   if (!d || d.app !== PROJECT_APP || !d.svg) { say('That file is not an SVG Keychain Layers project.', true); return; }
   if (!loadSVG(d.svg, d.name + '.svg')) return;
   if (!Array.isArray(d.shapes) || d.shapes.length !== A.shapes.length) { say('The artwork opened, but its saved heights and groups did not match it.', true); return; }
-  refit = true; restore(JSON.stringify({ S: { corner: null, whole: false, ...d.S }, shapes: d.shapes, groups: d.groups, nextG: d.nextG })); undoS = []; dirty = false;
+  refit = true; restore(JSON.stringify({ S: { corner: null, whole: false, fils: {}, ...d.S }, shapes: d.shapes, groups: d.groups, nextG: d.nextG })); undoS = []; dirty = false;
   say(`Opened ${file.name}.`);
 }
 const slug = s => (s || 'keychain').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'keychain';
@@ -1883,7 +1999,7 @@ async function exporting(fn) {
 $('ex-3mf').addEventListener('click', () => exporting(async () => {
   const d = await build3MF(), bad = d.parts.filter(p => !checkMesh(p.pos).ok), name = slug(A.name) + '.3mf';
   saveBlob(to3MF(d, slug(A.name)), name);
-  say(bad.length ? `${name} saved, but these are not fully closed: ${bad.map(p => p.name).join(', ')}.` : `${name} saved: ${d.parts.length} parts in ${d.colors.length} colors.`, bad.length > 0);
+  say(bad.length ? `${name} saved, but these are not fully closed: ${bad.map(p => p.name).join(', ')}.` : `${name} saved: ${d.parts.length} parts in ${d.colors.length} colors.${usedFilaments().length ? ' Filaments: ' + [...new Set(usedFilaments().map(filLabel))].join('; ') + '.' : ''}${presetHint()}`, bad.length > 0 || !!presetHint());
 }));
 $('ex-all').addEventListener('click', () => exporting(async () => {
   const pos = await buildWhole(), c = checkMesh(pos), name = slug(A.name) + '.stl';
@@ -1896,7 +2012,7 @@ for (const by of ['color', 'group']) $('ex-' + by).addEventListener('click', () 
   say(bad.length ? `${name} saved, but these are not fully closed: ${bad.map(p => p.name).join(', ')}.` : `${name} saved with ${parts.length} STL files, all watertight.`, bad.length > 0);
 }));
 
-window.__kc = { S, A, sel, G: () => G, loadSVG, rebuildNow, buildWhole, buildParts, build3MF, to3MF, checkMesh, toSTL, zip, camera, membersOf, renderList, meshes, takePicture, geo: { necks, shortNecks, grow, clip, toC, fromC, areaC, bridgedInset, matchPoints, insetRings, splitSlits, extrudeShape, makeLayers } };
+window.__kc = { colorDiff, material, S, A, sel, G: () => G, loadSVG, rebuildNow, buildWhole, buildParts, build3MF, to3MF, checkMesh, toSTL, zip, camera, membersOf, renderList, meshes, takePicture, geo: { necks, shortNecks, grow, clip, toC, fromC, areaC, bridgedInset, matchPoints, insetRings, splitSlits, extrudeShape, makeLayers } };
 syncSettings();
 loadSVG(SAMPLE, 'sample.svg');
 </script>

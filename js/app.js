@@ -253,6 +253,14 @@ async function loadData() {
 
 // ---- View & display switching ----
 
+// The SVG Keychain Layers page asks for the active user's filaments to offer them as colors.
+window.addEventListener('message', e => {
+  const frame = document.getElementById('layers-frame');
+  if (e.origin !== location.origin || !frame || e.source !== frame.contentWindow || !e.data || e.data.type !== 'filaments?') return;
+  const list = allFilaments.filter(f => activeUser && f._sheet === activeUser.sheet).map(({ brand, type, colorname, color, qty }) => ({ brand, type, colorname, color, qty }));
+  e.source.postMessage({ type: 'filaments', list }, e.origin);
+});
+
 function switchView(view) {
   currentView = view;
   document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === view));
@@ -275,7 +283,7 @@ function switchView(view) {
   document.querySelector('main').classList.toggle('main-tool', isTool);
   if (isTool) {
     const frame = document.getElementById(isPapel ? 'papel-frame' : 'layers-frame');
-    if (!frame.getAttribute('src')) frame.setAttribute('src', isPapel ? 'papel-picado/index.html?v=2026-11-08b' : 'keychain-layers/index.html?v=2026-12-28s');
+    if (!frame.getAttribute('src')) frame.setAttribute('src', isPapel ? 'papel-picado/index.html?v=2026-11-08b' : 'keychain-layers/index.html?v=2026-12-28t');
     document.querySelector('.display-toggle').style.display = 'none';
     document.getElementById('stats-row').classList.add('hidden');
     document.getElementById('table-view').classList.add('hidden');
