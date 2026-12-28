@@ -965,11 +965,35 @@ function roundCorners(paths, R, stand) {
   for (let i = 0; i < 8; i++) { const m = (lo + hi) / 2, q = at(m); if (fits(q)) { lo = m; best = q; } else hi = m; }
   return { paths: best, r: lo };
 }
+// Closes openings in an outline that are up to `most` mm wide with a straight edge from one lip to the other,
+// like a ruler laid across them. Plain inside corners have no second lip and are left alone.
+function bridgeNotches(paths, most) {
+  const add = [];
+  for (const path of paths) {
+    if (!C.Clipper.Orientation(path)) continue;
+    const p = simplifyRing(fromC(path), 0.004), n = p.length; if (n < 4) continue;
+    for (let i = 0; i < n; i++) {
+      const a = p[i], before = p[(i + n - 1) % n];
+      for (let k = 2; k < n - 1; k++) {
+        const j = (i + k) % n, b = p[j], x = b[0] - a[0], y = b[1] - a[1], L = Math.hypot(x, y); if (L > most || L < 1e-6) continue;
+        const side = q => (x * (q[1] - a[1]) - y * (q[0] - a[0])) / L;      // how far inside the ruler a point is
+        if (side(before) < -0.002 || side(p[(j + 1) % n]) < -0.002) continue;
+        let deep = 0, ok = true; const hole = [a];
+        for (let m = 1; m < k; m++) { const q = p[(i + m) % n], d = side(q); if (d < -0.002) { ok = false; break; } if (d > deep) deep = d; hole.push(q); }
+        if (ok && deep > 0.02) { hole.push(b); add.push(hole); }
+      }
+    }
+  }
+  if (!add.length) return paths;
+  let fill = union(add.map(q => { const c = toC(q); return C.Clipper.Orientation(c) ? c : c.reverse(); }));
+  if (!S.fill) fill = clip(fill, grow(grow(fill, -most / 2), most / 2), C.ClipType.ctDifference);     // wide openings behind a narrow mouth stay open
+  return union([...paths, ...grow(fill, 0.005, C.JoinType.jtMiter)]);
+}
 function baseOutline(O) {                      // without the tab
   const key = O.key + '|' + [S.margin, S.notch, S.fill] + '|' + A.shapes.map(s => s.role === 'off' ? 0 : S.corner != null && s.role === 'raise' && !isCut(s) ? 2 : 1).join('') + (S.corner == null ? '' : [S.corner, S.bprof, S.bsides, S.bbw]);
   return cached('base', key, () => {
     const all = []; A.shapes.forEach((s, i) => { if (s.role !== 'off') all.push(...O.paths[i]); });
-    let b = grow(union(all), Math.max(0, S.margin) + S.notch), least = null;
+    let b = grow(S.notch > 0 ? bridgeNotches(union(all), 2 * S.notch) : union(all), Math.max(0, S.margin) + S.notch), least = null;
     if (S.notch > 0) b = grow(b, -S.notch);
     b = union(b);
     if (S.fill) b = union(b.filter(p => C.Clipper.Orientation(p)));
@@ -1511,7 +1535,7 @@ const FIELDS = [
   ['s-base', 'baseH', 'Height', 0.4, 6, 0.1, 'mm', 0.1, ''],
   ['s-base', 'margin', 'Margin past the artwork', -6, 6, 0.1, 'mm', -Infinity, 'Below 0 the base gets smaller than the artwork, and raised shapes are trimmed where they reach its edge'],
   ['s-base', 'corner', 'Corner roundness', 0, 15, 0.1, 'mm', 0, 'Radius of the corners of the base. 0 makes the corners between straight sides square'],
-  ['s-base', 'notch', 'Fill narrow notches', 0, 6, 0.1, 'mm', 0, 'Rounds off tight inside corners of the outline'],
+  ['s-base', 'notch', 'Fill narrow notches', 0, 6, 0.1, 'mm', 0, 'Closes openings up to twice this wide with a straight edge, and rounds off tight inside corners'],
   ['s-bb', 'bbw', 'Width', 0, 2, 0.05, 'mm', 0, ''],
   ['s-bb', 'bbh', 'Height', 0, 2, 0.05, 'mm', 0, ''],
   ['s-bb', 'bsegs', 'Segments', 1, 8, 1, '', 1, 'More segments make a smoother curve'],
