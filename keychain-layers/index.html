@@ -200,6 +200,7 @@ main { position: relative; min-width: 0; min-height: 0; }
           <dl>
             <dt>Raised</dt><dd>Sits on the base at its own height</dd>
             <dt>Cut-out</dt><dd>Opens the shapes under it so the base shows</dd>
+            <dt>Hole</dt><dd>Goes through everything under it, the base too</dd>
             <dt>Base outline</dt><dd>Not raised; only adds to the outline of the base</dd>
             <dt>Ignored</dt><dd>Left out completely</dd>
           </dl>
@@ -216,7 +217,7 @@ main { position: relative; min-width: 0; min-height: 0; }
       <div id="sel-body" style="display:flex;flex-direction:column;gap:10px">
         <div class="field"><label for="sel-h">Height above base</label><div class="num"><input type="number" id="sel-h" step="0.1" min="0"><span>mm</span></div><input type="range" id="sel-h-r" min="0" max="5" step="0.1" aria-label="Height above base"></div>
         <div class="two"><input type="text" id="sel-name" aria-label="Name" placeholder="Name"><button id="sel-color" title="Color" aria-label="Color" aria-haspopup="true"></button></div>
-        <select id="sel-role" aria-label="What the shape is"><option value="" hidden>Mixed</option><option value="raise">Raised</option><option value="cut">Cut-out (base shows)</option><option value="base">Base outline only</option><option value="off">Ignored</option></select>
+        <select id="sel-role" aria-label="What the shape is"><option value="" hidden>Mixed</option><option value="raise">Raised</option><option value="cut">Cut-out (base shows)</option><option value="hole">Hole through the base</option><option value="base">Base outline only</option><option value="off">Ignored</option></select>
         <select id="sel-bev" aria-label="Bevel of the selected shapes"><option value="" hidden>Bevel: mixed</option><option value="same">Bevel: same as the others</option><option value="round">Bevel: round</option><option value="chamfer">Bevel: chamfer</option><option value="cove">Bevel: cove</option><option value="none">Bevel: none</option></select>
         <div class="three" id="sel-bev-nums"><label>Width<input type="number" id="sel-bw" min="0" step="0.05"></label><label>Height<input type="number" id="sel-bh" min="0" step="0.05"></label><label>Segments<input type="number" id="sel-segs" min="1" step="1"></label></div>
         <div class="btns"><button id="grp">Group</button><button id="ungrp">Ungroup</button></div>
@@ -595,8 +596,10 @@ function solid(shape, H, prof, wTop, wBot, h, segs, sink = 0) {
    ====================================================================== */
 const memo = {};
 const cached = (slot, key, fn) => { if (!memo[slot] || memo[slot].key !== key) memo[slot] = { key, val: fn() }; return memo[slot].val; };
+// Raised pieces stay this far from a hole through the base, so the base can keep its bevel there.
+const holeLedge = () => Math.max(S.gap, S.bprof === 'none' || S.bsides === 'bottom' ? 0 : S.bbw);
 const bevOf = s => s.bev || S;                  // a shape's own bevel, or the one on the left
-const isCut = s => s.role === 'cut' || (s.role === 'raise' && !(s.h > 0));
+const isCut = s => s.role === 'cut' || s.role === 'hole' || (s.role === 'raise' && !(s.h > 0));
 
 function outlines() {                          // every shape in mm, centred, y up
   const key = A.version + '|' + S.size + '|' + A.shapes.map(s => s.role === 'off' ? 0 : 1).join('');
@@ -610,16 +613,16 @@ function outlines() {                          // every shape in mm, centred, y 
   });
 }
 function visibleRegions(O) {                   // what is left of each shape after the ones on top are cut out of it
-  const key = O.key + '|' + S.gap + '|' + A.shapes.map(s => isCut(s) ? 'c' : s.role[0]).join('');
+  const key = O.key + '|' + S.gap + '|' + A.shapes.map(s => s.role === 'hole' ? 'h' + holeLedge() : isCut(s) ? 'c' : s.role[0]).join('');
   return cached('vis', key, () => {
     const n = A.shapes.length, gap = Math.max(0, S.gap);
-    const cutter = A.shapes.map((s, i) => s.role === 'off' || s.role === 'base' ? null : isCut(s) || !gap ? O.paths[i] : grow(O.paths[i], gap));
+    const cutter = A.shapes.map((s, i) => s.role === 'off' || s.role === 'base' ? null : s.role === 'hole' ? grow(O.paths[i], holeLedge()) : isCut(s) || !gap ? O.paths[i] : grow(O.paths[i], gap));
     return A.shapes.map((s, i) => {
       if (s.role !== 'raise' || isCut(s)) return null;
       // Without a gap, neighbours overlap by a hair so they fuse instead of sharing an exact wall.
       let p = gap ? O.paths[i] : grow(O.paths[i], 0.01, C.JoinType.jtMiter);
       const over = [];
-      for (let j = i + 1; j < n; j++) if (cutter[j] && bbHit(O.bbs[i], O.bbs[j], gap * CS + 20)) over.push(...cutter[j]);
+      for (let j = i + 1; j < n; j++) if (cutter[j] && bbHit(O.bbs[i], O.bbs[j], Math.max(gap, holeLedge()) * CS + 20)) over.push(...cutter[j]);
       p = over.length ? clip(p, over, C.ClipType.ctDifference) : union(p);
       return p;
     });
@@ -703,6 +706,11 @@ function buildGeometry() {
   });
   // Base. Its top bevel may not eat into the area the pieces stand on.
   const holeC = T.tab ? [disc(T.tab.x, T.tab.y, T.tab.r)] : [];
+  A.shapes.forEach((s, i) => {                  // holes through the base, except under raised shapes drawn on top of them
+    if (s.role !== 'hole') return;
+    const on = []; A.shapes.forEach((t, j) => { if (j > i && t.role === 'raise' && !isCut(t) && bbHit(O.bbs[i], O.bbs[j], holeLedge() * CS + 20)) on.push(...grow(O.paths[j], holeLedge())); });
+    holeC.push(...(on.length ? clip(O.paths[i], on, C.ClipType.ctDifference) : O.paths[i])); notes.holes = true;
+  });
   const basePaths = clip(T.paths, holeC, C.ClipType.ctDifference);
   const baseShapes = treeToShapes(union(basePaths, true)).filter(t => areaC([toC(t.outer)]) > 0.05).map(dropCrumbs).map(orientShape).filter(Boolean);
   notes.islands = baseShapes.length;
@@ -816,7 +824,7 @@ function rebuildNow() {
     const box = new THREE.Box3().setFromObject(baseMesh).union(new THREE.Box3().setFromObject(pieceGroup)), z = box.getSize(new THREE.Vector3());
     $('dims').textContent = `${z.x.toFixed(1)} × ${z.y.toFixed(1)} × ${z.z.toFixed(1)} mm`;
     const w = [];
-    if (G.notes.islands > 1) w.push(`Base is in ${G.notes.islands} loose parts: raise the margin`);
+    if (G.notes.islands > 1) w.push(`Base is in ${G.notes.islands} loose parts: ${G.notes.holes ? 'a hole cuts it apart, or the margin is too small' : 'raise the margin'}`);
     const nr = G.notes.reduced; if (nr.length) w.push(`Bevel narrowed to fit: ${nr.slice(0, 2).join(', ')}${nr.length > 2 ? ` and ${nr.length - 2} more` : ''}`);
     if (G.notes.baseBevel) w.push('Base bevel narrowed to fit');
     $('warn').textContent = w.join(' · '); $('warn').hidden = !w.length;
@@ -954,7 +962,7 @@ const swatch = ids => {
   const cols = [...new Set(ids.map(i => A.shapes[i].color))].slice(0, 4);
   return cols.length > 1 ? `linear-gradient(90deg, ${cols.map((c, k) => `${c} ${k / cols.length * 100}% ${(k + 1) / cols.length * 100}%`).join(', ')})` : cols[0];
 };
-const ROLE = { cut: 'cut-out', base: 'base', off: 'ignored' };
+const ROLE = { cut: 'cut-out', hole: 'hole', base: 'base', off: 'ignored' };
 function syncList() {
   for (const r of rows) {
     const n = r.ids.filter(i => sel.has(i)).length, h = common(r.ids, s => s.h), role = common(r.ids, s => s.role);
