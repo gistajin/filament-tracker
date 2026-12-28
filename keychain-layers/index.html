@@ -86,6 +86,8 @@ main { position: relative; min-width: 0; min-height: 0; }
 #sel-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .two { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
 .two input[type=text], .two select { width: 100%; }
+.row3mf { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+.row3mf select { flex: 1; min-width: 0; }
 .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .three label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
 .three input[type=number] { width: 100%; }
@@ -157,7 +159,9 @@ main { position: relative; min-width: 0; min-height: 0; }
       </section>
     </div>
     <div class="foot">
-      <button class="primary" id="ex-all">Download STL</button>
+      <button class="primary" id="ex-3mf" title="One file for Bambu Studio: every shape is its own named part and already has its color">3MF with colors</button>
+      <label class="row3mf">Opens for<select id="printer" title="You can still switch printers in Bambu Studio"><option value="A1">Bambu Lab A1</option><option value="P1S">Bambu Lab P1S</option><option value="P3C">Bambu Lab P3C</option></select></label>
+      <button id="ex-all" title="Everything fused into one piece, without colors">Download STL</button>
       <div class="btns">
         <button id="ex-color" title="A zip with the base and one STL for each color, all lined up">STL per color</button>
         <button id="ex-group" title="A zip with the base and one STL for each group, all lined up">STL per group</button>
@@ -205,7 +209,8 @@ main { position: relative; min-width: 0; min-height: 0; }
             <dt>Ignored</dt><dd>Left out completely</dd>
           </dl>
           <h3>Printing in several colors</h3>
-          <p>Unzip “STL per color”, open all the files together in the slicer, and answer Yes when it asks to load them as one object with several parts.</p>
+          <p>“3MF with colors” opens in Bambu Studio with every color in place. Each shape is a separate part, listed under its group’s name, so you can still change any of them.</p>
+          <p>For other slicers, unzip “STL per color”, open all the files together, and answer Yes when it asks to load them as one object with several parts.</p>
         </div>
       </div>
     </div>
@@ -276,7 +281,7 @@ const SAMPLE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260">
    ====================================================================== */
 const S = {
   size: 45, gap: 0.4,
-  baseH: 2, margin: 2, notch: 1, fill: true, baseColor: '#5c1226',
+  baseH: 2, margin: 2, notch: 1, fill: true, baseColor: '#5c1226', printer: 'A1',
   bprof: 'round', bbw: 0.3, bbh: 0.3, bsegs: 1, bsides: 'both',
   prof: 'round', bw: 0.3, bh: 0.3, segs: 1,
   tab: true, hole: 4, rim: 2.5, tx: null, ty: null,      // tx/ty null = placed automatically
@@ -1131,12 +1136,13 @@ function syncSettings() {
     put($(key), v); put(r, v);
   }
   for (const s of document.querySelectorAll('.seg[data-key]')) for (const b of s.children) b.setAttribute('aria-pressed', b.dataset.v === S[s.dataset.key]);
-  $('fill').checked = S.fill; $('tab').checked = S.tab; put($('baseColor'), S.baseColor);
+  $('fill').checked = S.fill; $('tab').checked = S.tab; put($('baseColor'), S.baseColor); $('printer').value = BAMBU[S.printer] ? S.printer : 'A1';
   for (const [k, on] of [['bbw', S.bprof !== 'none'], ['bbh', S.bprof !== 'none'], ['bsegs', S.bprof === 'round' || S.bprof === 'cove'], ['bw', S.prof !== 'none'], ['bh', S.prof !== 'none'], ['segs', S.prof === 'round' || S.prof === 'cove'], ['hole', S.tab], ['rim', S.tab], ['tx', S.tab], ['ty', S.tab]]) document.querySelector(`[data-f=${k}]`).classList.toggle('off', !on);
   document.querySelector('[data-key=bsides]').classList.toggle('off', S.bprof === 'none');
 }
 for (const s of document.querySelectorAll('.seg[data-key]')) s.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; pushUndo('seg' + performance.now()); S[s.dataset.key] = b.dataset.v; syncSettings(); rebuild(); });
 for (const k of ['fill', 'tab']) $(k).addEventListener('change', e => { pushUndo(k); S[k] = e.target.checked; rebuild(); });
+$('printer').addEventListener('change', e => { S.printer = e.target.value; dirty = true; });
 $('baseColor').addEventListener('input', e => { pushUndo('basecolor'); S.baseColor = e.target.value; if (G) drawModel(); });
 $('tab-auto').addEventListener('click', () => { pushUndo('auto'); S.tx = S.ty = null; rebuild(); });
 $('fit').addEventListener('click', () => { applyTheme(); fitView(); });
@@ -1304,6 +1310,86 @@ async function buildParts(by) {
   parts.forEach((p, i) => { p.file = `${slug(A.name)}_${String(i + 1).padStart(2, '0')}_${slug(p.name)}.stl`; });
   return parts;
 }
+/* One Bambu Studio project: a single object whose parts are the base and every shape, each with its own
+   name and filament, plus the list of filament colors. */
+async function build3MF() {
+  const M = await manifoldReady; rebuildNow();
+  const keys = colorKeys(), colors = [], fil = c => { c = c.toUpperCase(); let i = colors.indexOf(c); if (i < 0) i = colors.push(c) - 1; return i + 1; };
+  const parts = [{ name: 'Base', fil: fil(S.baseColor), pos: fuse(M, [G.basePos]) }], order = [], seen = new Set();
+  A.shapes.forEach((s, i) => { if (seen.has(i)) return; for (const j of s.group ? membersOf(s.group) : [i]) { seen.add(j); order.push(j); } });   // groups stay together in the list
+  for (const i of order) {
+    if (!G.pieces[i] || !G.pieces[i].pos.length) continue;
+    const s = A.shapes[i], g = s.group && A.groups[s.group];
+    parts.push({ name: g ? `${g.name} - ${s.name}` : s.name, fil: fil(keys[i]), pos: fuse(M, pieceSoups(i, S.baseH, 0)) });
+  }
+  return { parts, colors };
+}
+function to3MF({ parts, colors }, title) {
+  const x = t => String(t).replace(/[\u0000-\u001f]/g, ' ').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), enc = new TextEncoder(), top = parts.length + 1;
+  const uid = n => `${String(n).padStart(8, '0')}-61cb-4c03-9d28-80fed5dfa1dc`, one = '1 0 0 0 1 0 0 0 1 0 0 0';
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const { pos } of parts) for (let i = 0; i < pos.length; i += 3) { x0 = Math.min(x0, pos[i]); x1 = Math.max(x1, pos[i]); y0 = Math.min(y0, pos[i + 1]); y1 = Math.max(y1, pos[i + 1]); }
+  const head = '<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p">\n';
+  const objs = [head, '<metadata name="BambuStudio:3mfVersion">1</metadata>\n<resources>\n'];
+  parts.forEach((p, i) => {
+    const { verts: v, tris: t } = weld(p.pos);
+    objs.push(`<object id="${i + 1}" p:UUID="${uid(i + 1)}" type="model"><mesh><vertices>\n`);
+    for (let k = 0; k < v.length; k += 3) objs.push(`<vertex x="${v[k]}" y="${v[k + 1]}" z="${v[k + 2]}"/>\n`);
+    objs.push('</vertices><triangles>\n');
+    for (let k = 0; k < t.length; k += 3) objs.push(`<triangle v1="${t[k]}" v2="${t[k + 1]}" v3="${t[k + 2]}"/>\n`);
+    objs.push('</triangles></mesh></object>\n');
+  });
+  objs.push('</resources><build/></model>');
+  const main = `${head}<metadata name="Application">BambuStudio-02.09.02.65</metadata>
+<metadata name="BambuStudio:3mfVersion">1</metadata>
+<metadata name="Title">${x(title)}</metadata>
+<resources><object id="${top}" p:UUID="${uid(top)}" type="model"><components>
+${parts.map((_, i) => `<component p:path="/3D/Objects/object_1.model" objectid="${i + 1}" p:UUID="${uid(1000 + i)}" transform="${one}"/>`).join('\n')}
+</components></object></resources>
+<build p:UUID="${uid(9999)}"><item objectid="${top}" p:UUID="${uid(9998)}" transform="1 0 0 0 1 0 0 0 1 ${128 - (x0 + x1) / 2} ${128 - (y0 + y1) / 2} 0" printable="1"/></build></model>`;
+  const cfg = `<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <object id="${top}">
+    <metadata key="name" value="${x(title)}"/>
+    <metadata key="extruder" value="${parts[0].fil}"/>
+${parts.map((p, i) => `    <part id="${i + 1}" subtype="normal_part">
+      <metadata key="name" value="${x(p.name)}"/>
+      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>
+      <metadata key="extruder" value="${p.fil}"/>
+    </part>`).join('\n')}
+  </object>
+</config>`;
+  const rels = t => `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="${t}" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`;
+  return zip([
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'],
+    ['_rels/.rels', rels('/3D/3dmodel.model')], ['3D/3dmodel.model', main], ['3D/_rels/3dmodel.model.rels', rels('/3D/Objects/object_1.model')],
+    ['3D/Objects/object_1.model', objs.join('')], ['Metadata/model_settings.config', cfg], ['Metadata/project_settings.config', JSON.stringify(bambuSettings(colors), null, 1)],
+  ].map(([name, t]) => ({ name, data: enc.encode(t) })), 'model/3mf');
+}
+// Bambu Studio opens the file with its own standard presets when they are named and every filament carries
+// its full values (Bambu PLA Basic, copied from Bambu Studio 2.9).
+const BAMBU = {
+  A1: {"model":"Bambu Lab A1","process":"0.20mm Standard @BBL A1","filament":"Bambu PLA Basic @BBL A1","purge":48,"set":{"additional_cooling_fan_speed":["70"],"fan_cooling_layer_time":["80"],"fan_max_speed":["80"],"fan_min_speed":["60"],"filament_adaptive_volumetric_speed":["0"],"filament_bridge_speed":["25"],"filament_change_length":["5"],"filament_change_length_nc":["10"],"filament_cooling_before_tower":["0"],"filament_deretraction_speed":["nil"],"filament_enable_overhang_speed":["1"],"filament_extruder_variant":["Direct Drive Standard"],"filament_flow_ratio":["0.98"],"filament_flush_temp":["0"],"filament_flush_temp_fast":["0"],"filament_flush_volumetric_speed":["0"],"filament_idle_travel_cooling_enabled":["1"],"filament_long_retractions_when_cut":["1"],"filament_max_volumetric_speed":["21"],"filament_overhang_1_4_speed":["0"],"filament_overhang_2_4_speed":["50"],"filament_overhang_3_4_speed":["30"],"filament_overhang_4_4_speed":["10"],"filament_overhang_totally_speed":["10"],"filament_pre_cooling_temperature":["0"],"filament_pre_cooling_temperature_nc":["0"],"filament_preheat_temperature_delta":["0"],"filament_prime_tower_speed_factor_curve":[""],"filament_ramming_travel_time":["0"],"filament_ramming_travel_time_nc":["0"],"filament_ramming_volumetric_speed":["-1"],"filament_ramming_volumetric_speed_nc":["-1"],"filament_retract_before_wipe":["nil"],"filament_retract_length_nc":["14"],"filament_retract_restart_extra":["nil"],"filament_retract_when_changing_layer":["nil"],"filament_retraction_distances_when_cut":["18"],"filament_retraction_length":["nil"],"filament_retraction_minimum_travel":["nil"],"filament_retraction_speed":["nil"],"filament_wipe":["nil"],"filament_wipe_distance":["nil"],"filament_z_hop":["nil"],"filament_z_hop_types":["nil"],"hot_plate_temp":["65"],"hot_plate_temp_initial_layer":["65"],"long_retractions_when_ec":["0"],"nozzle_temperature":["220"],"nozzle_temperature_initial_layer":["220"],"override_process_overhang_speed":["0"],"retraction_distances_when_ec":["0"],"slow_down_layer_time":["6"],"slow_down_min_speed":["20"],"textured_plate_temp":["65"],"textured_plate_temp_initial_layer":["65"],"volumetric_speed_coefficients":["0 0 0 0 0 0"],"filament_start_gcode":["; filament start gcode\n{if  (bed_temperature[current_extruder] >55)||(bed_temperature_initial_layer[current_extruder] >55)}M106 P3 S200\n{elsif(bed_temperature[current_extruder] >50)||(bed_temperature_initial_layer[current_extruder] >50)}M106 P3 S150\n{elsif(bed_temperature[current_extruder] >45)||(bed_temperature_initial_layer[current_extruder] >45)}M106 P3 S50\n{endif}\n\n{if activate_air_filtration[current_extruder] && support_air_filtration}\nM106 P3 S{during_print_exhaust_fan_speed_num[current_extruder]} \n{endif}"],"filament_end_gcode":["; filament end gcode \n\n"],"pre_start_fan_time":["2"]}},
+  P1S: {"model":"Bambu Lab P1S","process":"0.20mm Standard @BBL X1C","filament":"Bambu PLA Basic @BBL P1S 0.4 nozzle","purge":63,"set":{"additional_cooling_fan_speed":["70"],"fan_cooling_layer_time":["100"],"fan_max_speed":["100"],"fan_min_speed":["100"],"filament_adaptive_volumetric_speed":["0","0"],"filament_bridge_speed":["25","25"],"filament_change_length":["5"],"filament_change_length_nc":["10"],"filament_cooling_before_tower":["0","0"],"filament_deretraction_speed":["nil","50"],"filament_enable_overhang_speed":["1","1"],"filament_extruder_variant":["Direct Drive Standard","Direct Drive High Flow"],"filament_flow_ratio":["0.98","0.985"],"filament_flush_temp":["0","0"],"filament_flush_temp_fast":["0","0"],"filament_flush_volumetric_speed":["0","0"],"filament_idle_travel_cooling_enabled":["1"],"filament_long_retractions_when_cut":["1","1"],"filament_max_volumetric_speed":["21","29"],"filament_overhang_1_4_speed":["0","0"],"filament_overhang_2_4_speed":["50","50"],"filament_overhang_3_4_speed":["30","30"],"filament_overhang_4_4_speed":["10","10"],"filament_overhang_totally_speed":["10","10"],"filament_pre_cooling_temperature":["0","0"],"filament_pre_cooling_temperature_nc":["0","0"],"filament_preheat_temperature_delta":["10","10"],"filament_prime_tower_speed_factor_curve":[""],"filament_ramming_travel_time":["0","0"],"filament_ramming_travel_time_nc":["0","0"],"filament_ramming_volumetric_speed":["-1","-1"],"filament_ramming_volumetric_speed_nc":["-1","-1"],"filament_retract_before_wipe":["nil","nil"],"filament_retract_length_nc":["14","14"],"filament_retract_restart_extra":["nil","nil"],"filament_retract_when_changing_layer":["nil","nil"],"filament_retraction_distances_when_cut":["18","18"],"filament_retraction_length":["nil","0.4"],"filament_retraction_minimum_travel":["nil","nil"],"filament_retraction_speed":["nil","50"],"filament_wipe":["nil","nil"],"filament_wipe_distance":["nil","nil"],"filament_z_hop":["nil","0.6"],"filament_z_hop_types":["nil","nil"],"hot_plate_temp":["55"],"hot_plate_temp_initial_layer":["55"],"long_retractions_when_ec":["0","0"],"nozzle_temperature":["220","220"],"nozzle_temperature_initial_layer":["220","220"],"override_process_overhang_speed":["0","0"],"retraction_distances_when_ec":["0","0"],"slow_down_layer_time":["4"],"slow_down_min_speed":["20","20"],"textured_plate_temp":["55"],"textured_plate_temp_initial_layer":["55"],"volumetric_speed_coefficients":["0 0 0 0 0 0","0 0 0 0 0 0"],"filament_start_gcode":["; filament start gcode\n{if  (bed_temperature[current_extruder] >55)||(bed_temperature_initial_layer[current_extruder] >55)}M106 P3 S200\n{elsif(bed_temperature[current_extruder] >50)||(bed_temperature_initial_layer[current_extruder] >50)}M106 P3 S150\n{elsif(bed_temperature[current_extruder] >45)||(bed_temperature_initial_layer[current_extruder] >45)}M106 P3 S50\n{endif}\nM142 P1 R35 S40\n{if activate_air_filtration[current_extruder] && support_air_filtration}\nM106 P3 S{during_print_exhaust_fan_speed_num[current_extruder]} \n{endif}"],"filament_end_gcode":["; filament end gcode \n\n"],"filament_retract_length_toolchange":["nil","nil"],"filament_retract_restart_extra_toolchange":["nil","nil"]}},
+  P3C: {"model":"Bambu Lab P3C","process":"0.20mm Standard @BBL P3C","filament":"Bambu PLA Basic @BBL P3C","purge":125,"set":{"additional_cooling_fan_speed":["75"],"fan_cooling_layer_time":["100"],"fan_max_speed":["100"],"fan_min_speed":["80"],"filament_adaptive_volumetric_speed":["0","0"],"filament_bridge_speed":["25","25"],"filament_change_length":["0"],"filament_change_length_nc":["0"],"filament_cooling_before_tower":["0","0"],"filament_deretraction_speed":["nil","nil"],"filament_enable_overhang_speed":["1","1"],"filament_extruder_variant":["Direct Drive Standard","Direct Drive High Flow"],"filament_flow_ratio":["0.98","0.98"],"filament_flush_temp":["0","0"],"filament_flush_temp_fast":["0","0"],"filament_flush_volumetric_speed":["0","0"],"filament_idle_travel_cooling_enabled":["0"],"filament_long_retractions_when_cut":["nil","nil"],"filament_max_volumetric_speed":["25","40"],"filament_overhang_1_4_speed":["0","0"],"filament_overhang_2_4_speed":["50","50"],"filament_overhang_3_4_speed":["30","30"],"filament_overhang_4_4_speed":["10","10"],"filament_overhang_totally_speed":["10","10"],"filament_pre_cooling_temperature":["0","0"],"filament_pre_cooling_temperature_nc":["0","0"],"filament_preheat_temperature_delta":["10","10"],"filament_prime_tower_speed_factor_curve":["0.5,1"],"filament_ramming_travel_time":["0","0"],"filament_ramming_travel_time_nc":["0","0"],"filament_ramming_volumetric_speed":["-1","-1"],"filament_ramming_volumetric_speed_nc":["-1","-1"],"filament_retract_before_wipe":["nil","nil"],"filament_retract_length_nc":["14","14"],"filament_retract_restart_extra":["nil","nil"],"filament_retract_when_changing_layer":["nil","nil"],"filament_retraction_distances_when_cut":["nil","nil"],"filament_retraction_length":["0.6","0.6"],"filament_retraction_minimum_travel":["nil","nil"],"filament_retraction_speed":["nil","nil"],"filament_wipe":["1","1"],"filament_wipe_distance":["1","1"],"filament_z_hop":["nil","nil"],"filament_z_hop_types":["Spiral Lift","Spiral Lift"],"hot_plate_temp":["55"],"hot_plate_temp_initial_layer":["55"],"long_retractions_when_ec":["0","0"],"nozzle_temperature":["220","220"],"nozzle_temperature_initial_layer":["220","220"],"override_process_overhang_speed":["0","0"],"retraction_distances_when_ec":["10","10"],"slow_down_layer_time":["4"],"slow_down_min_speed":["20","20"],"textured_plate_temp":["55"],"textured_plate_temp_initial_layer":["55"],"volumetric_speed_coefficients":["0 0 0 0 0 0","0 0 0 0 0 0"],"filament_start_gcode":["; filament start gcode\n"],"filament_end_gcode":["; filament end gcode \n"],"filament_retract_length_toolchange":["nil","nil"],"filament_retract_restart_extra_toolchange":["nil","nil"],"min_temperature_when_ec":["80"],"pre_start_fan_time":["2"]}},
+};
+const PLA_BASIC = {"activate_air_filtration":["0"],"additional_fan_full_speed_layer":["0"],"chamber_temperatures":["0"],"circle_compensation_speed":["200"],"close_additional_fan_first_x_layers":["1"],"close_fan_the_first_x_layers":["1"],"complete_print_exhaust_fan_speed":["70"],"cool_plate_temp":["35"],"cool_plate_temp_initial_layer":["35"],"cooling_perimeter_transition_distance":["10"],"cooling_slowdown_logic":["uniform_cooling"],"counter_coef_1":["0"],"counter_coef_2":["0.008"],"counter_coef_3":["-0.041"],"counter_limit_max":["0.033"],"counter_limit_min":["-0.035"],"diameter_limit":["50"],"during_print_exhaust_fan_speed":["70"],"eng_plate_temp":["55"],"eng_plate_temp_initial_layer":["55"],"filament_cost":["15.99"],"filament_density":["1.26"],"filament_dev_ams_drying_ams_limitations":["1","0","2","3"],"filament_dev_ams_drying_heat_distortion_temperature":["45","45","60","60"],"filament_dev_ams_drying_temperature":["45","45","45","45","55","55","55","55"],"filament_dev_ams_drying_time":["12","12","12","12","12","12","12","12"],"filament_dev_chamber_drying_bed_temperature":["70"],"filament_dev_chamber_drying_time":["12.0"],"filament_dev_drying_cooling_temperature":["45"],"filament_dev_drying_softening_temperature":["50","50","65","65"],"filament_diameter":["1.75"],"filament_extruder_compatibility":["0"],"filament_is_support":["0"],"filament_metal_stickiness":["None"],"filament_minimal_purge_on_wipe_tower":["15"],"filament_pre_heating_enabled":["1"],"filament_prime_volume":["30"],"filament_prime_volume_nc":["60"],"filament_printable":["3"],"filament_scarf_gap":["0%"],"filament_scarf_height":["10%"],"filament_scarf_length":["10"],"filament_scarf_seam_type":["none"],"filament_settings_id":[""],"filament_shrink":["100%"],"filament_soluble":["0"],"filament_tower_interface_pre_extrusion_dist":["10"],"filament_tower_interface_pre_extrusion_length":["0"],"filament_tower_interface_print_temp":["-1"],"filament_tower_interface_purge_volume":["20"],"filament_tower_ironing_area":["4"],"filament_type":["PLA"],"filament_velocity_adaptation_factor":["1"],"filament_vendor":["Bambu Lab"],"first_x_layer_fan_speed":["0"],"full_fan_speed_layer":["0"],"hole_coef_1":["0"],"hole_coef_2":["-0.008"],"hole_coef_3":["0.23415"],"hole_limit_max":["0.22"],"hole_limit_min":["0.088"],"effect_plate_temp":["55"],"effect_plate_temp_initial_layer":["55"],"impact_strength_z":["13.8"],"no_slow_down_for_cooling_on_outwalls":["0"],"nozzle_temperature_range_high":["240"],"nozzle_temperature_range_low":["190"],"overhang_fan_speed":["100"],"overhang_fan_threshold":["50%"],"reduce_fan_stop_start_freq":["1"],"required_nozzle_HRC":["3"],"slow_down_for_layer_cooling":["1"],"supertack_plate_temp":["45"],"supertack_plate_temp_initial_layer":["45"],"temperature_vitrification":["45"],"filament_adhesiveness_category":["100"],"fins_extrude_safe_temp":["57"]};
+// How much to purge from one color to the next, in mm³: the same rule Bambu Studio uses.
+function purge(from, to, extra) {
+  const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255), A = rgb(from), B = rgb(to), lum = q => q[0] * 0.3 + q[1] * 0.59 + q[2] * 0.11;
+  const hv = q => { const v = Math.max(...q), d = v - Math.min(...q), h = !d ? 0 : v === q[0] ? (q[1] - q[2]) / d : v === q[1] ? 2 + (q[2] - q[0]) / d : 4 + (q[0] - q[1]) / d; return { v, x: Math.cos(h * Math.PI / 3) * d, y: Math.sin(h * Math.PI / 3) * d }; };
+  const a = hv(A), b = hv(B), la = lum(A), lb = lum(B); let hue = Math.min(1.2, Math.hypot(a.x - b.x, a.y - b.y)), l;
+  if (lb >= la) l = (lb - la) ** 0.7 * 560; else { l = (la - lb) * 80; hue = Math.min(0.67 * b.v + 0.33 * a.v, hue); }
+  hue *= 230; return Math.floor(Math.max(60, Math.sqrt(hue * hue + l * l + hue * l)) + extra);
+}
+function bambuSettings(colors) {
+  const p = BAMBU[S.printer] || BAMBU.A1, all = { ...PLA_BASIC, ...p.set }, each = a => colors.flatMap(() => a), out = { version: '02.09.02.65', name: 'project_settings', from: 'project' };
+  for (const k in all) out[k] = each(all[k]);
+  return { ...out, printer_settings_id: p.model + ' 0.4 nozzle', print_settings_id: p.process, filament_settings_id: each([p.filament]), filament_ids: each(['GFA00']),
+    filament_self_index: colors.flatMap((_, i) => (all.filament_extruder_variant || ['']).map(() => String(i + 1))), filament_colour: colors, printer_model: p.model, printer_variant: '0.4', nozzle_diameter: ['0.4'],
+    flush_volumes_matrix: colors.flatMap(a => colors.map(b => String(a === b ? 0 : purge(a, b, p.purge)))), flush_volumes_vector: colors.flatMap(() => ['140', '140']), flush_multiplier: ['1'], wipe_tower_x: ['15'], wipe_tower_y: ['170'],
+    different_settings_to_system: ['', '', ...each([''])], inherits_group: ['', '', ...each([''])] };
+}
 function toSTL(pos) {
   const n = pos.length / 9, buf = new ArrayBuffer(84 + n * 50), dv = new DataView(buf), hdr = 'SVG Keychain Layers (mm)';
   for (let i = 0; i < hdr.length; i++) dv.setUint8(i, hdr.charCodeAt(i));
@@ -1320,7 +1406,7 @@ function toSTL(pos) {
   return new Uint8Array(buf);
 }
 const CRC = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0; } return t; })();
-function zip(files) {                           // plain uncompressed zip
+function zip(files, type = 'application/zip') {                           // plain uncompressed zip
   const enc = new TextEncoder(), out = [], dir = []; let off = 0, dirLen = 0;
   const d = new Date(), time = d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1, date = (d.getFullYear() - 1980) << 9 | (d.getMonth() + 1) << 5 | d.getDate();
   for (const { name, data } of files) {
@@ -1334,14 +1420,19 @@ function zip(files) {                           // plain uncompressed zip
     dir.push(head(true), nm); dirLen += 46 + nm.length; out.push(head(false), nm, data); off += 30 + nm.length + data.length;
   }
   const e = new DataView(new ArrayBuffer(22)); e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, dirLen, true); e.setUint32(16, off, true);
-  return new Blob([...out, ...dir, new Uint8Array(e.buffer)], { type: 'application/zip' });
+  return new Blob([...out, ...dir, new Uint8Array(e.buffer)], { type });
 }
 async function exporting(fn) {
-  const b = ['ex-all', 'ex-color', 'ex-group']; for (const x of b) $(x).disabled = true;
-  say('Building the STL…'); await new Promise(r => setTimeout(r, 30));
-  try { await fn(); } catch (e) { console.error(e); say(/fetch|import|module/i.test(e.message) ? 'The export library could not load. Check the internet connection and reload the page.' : 'The STL could not be made: ' + e.message, true); }
+  const b = ['ex-3mf', 'ex-all', 'ex-color', 'ex-group']; for (const x of b) $(x).disabled = true;
+  say('Building the file…'); await new Promise(r => setTimeout(r, 30));
+  try { await fn(); } catch (e) { console.error(e); say(/fetch|import|module/i.test(e.message) ? 'The export library could not load. Check the internet connection and reload the page.' : 'The file could not be made: ' + e.message, true); }
   for (const x of b) $(x).disabled = false;
 }
+$('ex-3mf').addEventListener('click', () => exporting(async () => {
+  const d = await build3MF(), bad = d.parts.filter(p => !checkMesh(p.pos).ok), name = slug(A.name) + '.3mf';
+  saveBlob(to3MF(d, slug(A.name)), name);
+  say(bad.length ? `${name} saved, but these are not fully closed: ${bad.map(p => p.name).join(', ')}.` : `${name} saved: ${d.parts.length} parts in ${d.colors.length} colors.`, bad.length > 0);
+}));
 $('ex-all').addEventListener('click', () => exporting(async () => {
   const pos = await buildWhole(), c = checkMesh(pos), name = slug(A.name) + '.stl';
   saveBlob(new Blob([toSTL(pos)], { type: 'model/stl' }), name);
@@ -1353,7 +1444,7 @@ for (const by of ['color', 'group']) $('ex-' + by).addEventListener('click', () 
   say(bad.length ? `${name} saved, but these are not fully closed: ${bad.map(p => p.name).join(', ')}.` : `${name} saved with ${parts.length} STL files, all watertight.`, bad.length > 0);
 }));
 
-window.__kc = { S, A, sel, G: () => G, loadSVG, rebuildNow, buildWhole, buildParts, checkMesh, toSTL, zip, camera, membersOf, renderList, meshes };
+window.__kc = { S, A, sel, G: () => G, loadSVG, rebuildNow, buildWhole, buildParts, build3MF, to3MF, checkMesh, toSTL, zip, camera, membersOf, renderList, meshes };
 syncSettings();
 loadSVG(SAMPLE, 'sample.svg');
 </script>
