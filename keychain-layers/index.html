@@ -1997,7 +1997,7 @@ async function exporting(fn) {
   for (const x of b) $(x).disabled = false;
 }
 $('ex-3mf').addEventListener('click', () => exporting(async () => {
-  const d = await build3MF(), bad = d.parts.filter(p => !checkMesh(p.pos).ok), name = slug(A.name) + '.3mf';
+  const d = await build3MF(), bad = d.parts.filter(p => !checkMesh(p.pos).ok), name = `${slug(A.name)}_${BAMBU[S.printer] ? S.printer : 'A1'}.3mf`;
   saveBlob(to3MF(d, slug(A.name)), name);
   say(bad.length ? `${name} saved, but these are not fully closed: ${bad.map(p => p.name).join(', ')}.` : `${name} saved: ${d.parts.length} parts in ${d.colors.length} colors.${usedFilaments().length ? ' Filaments: ' + [...new Set(usedFilaments().map(filLabel))].join('; ') + '.' : ''}${presetHint()}`, bad.length > 0 || !!presetHint());
 }));
