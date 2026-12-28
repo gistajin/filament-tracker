@@ -281,10 +281,10 @@ const SAMPLE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260">
    ====================================================================== */
 const S = {
   size: 45, gap: 0.4,
-  baseH: 2, margin: 2, notch: 1, fill: true, baseColor: '#5c1226', printer: 'A1',
+  baseH: 2, margin: 2, corner: null, notch: 1, fill: true, baseColor: '#5c1226', printer: 'A1',
   bprof: 'round', bbw: 0.3, bbh: 0.3, bsegs: 1, bsides: 'both',
   prof: 'round', bw: 0.3, bh: 0.3, segs: 1,
-  tab: true, hole: 4, rim: 2.5, tx: null, ty: null,      // tx/ty null = placed automatically
+  tab: true, hole: 4, rim: 2.5, tx: null, ty: null,      // tx/ty null = placed automatically, corner null = as round as the artwork makes it
 };
 const A = { svg: '', name: 'sample', version: 0, shapes: [], groups: {}, nextG: 1 };
 const sel = new Set(), openGroups = new Set();
@@ -665,18 +665,57 @@ function visibleRegions(O) {                   // what is left of each shape aft
     });
   });
 }
+// Rounded corners between two straight sides: a radius for each, and the outline with those corners made square.
+function squareCorners(path) {
+  const p = simplifyRing(fromC(path), 0.004), n = p.length, radii = [];
+  const E = p.map((a, i) => { const b = p[(i + 1) % n], x = b[0] - a[0], y = b[1] - a[1], l = Math.hypot(x, y) || 1e-9; return { x: x / l, y: y / l, l }; });
+  const turnAt = i => { const e = E[(i + n - 1) % n], f = E[i % n]; return Math.atan2(e.x * f.y - e.y * f.x, e.x * f.x + e.y * f.y); };
+  const first = E.findIndex(e => e.l >= 2); if (first < 0) return { path, radii };
+  const out = [];
+  for (let i = first, end = first + n; i < end;) {       // i is a straight side, j the next one
+    let j = i + 1, longest = 0, sum = turnAt(i + 1), low = sum;
+    while (E[j % n].l < 2) { longest = Math.max(longest, E[j % n].l); j++; const t = turnAt(j); sum += t; low = Math.min(low, t); }
+    const a = p[(i + 1) % n], b = p[j % n], e = E[i % n], f = E[j % n];
+    const round = j > i + 1 && low > -0.02 && sum > 0.26 && sum < 2.27 && Math.min(e.l, f.l) >= 3 * longest;
+    if (round) {
+      const cr = e.x * f.y - e.y * f.x, t = ((b[0] - a[0]) * f.y - (b[1] - a[1]) * f.x) / cr, c = [a[0] + e.x * t, a[1] + e.y * t];
+      radii.push((t + Math.hypot(b[0] - c[0], b[1] - c[1])) / 2 / Math.tan(sum / 2)); out.push(c);
+    } else for (let k = i + 1; k <= j; k++) out.push(p[k % n]);
+    i = j;
+  }
+  return { path: toC(out), radii };
+}
+// Round the base to the asked radius, or as far as it goes with every raised shape still standing on it.
+function roundCorners(paths, R, stand) {
+  const ledge = S.bprof === 'none' || S.bsides === 'bottom' ? 0 : S.bbw, solids = q => q.filter(p => C.Clipper.Orientation(p)).length;
+  const at = q => R > 0 && q > 0 ? union(grow(grow(paths, -q), q)) : paths;
+  const off = q => areaC(clip(stand, grow(q, -ledge), C.ClipType.ctDifference));
+  const want = at(R); if (R <= 0) return { paths: want, r: 0 };
+  const n0 = solids(paths), most = off(paths) + 0.02, fits = q => q.length && solids(q) === n0 && off(q) <= most;
+  if (fits(want)) return { paths: want, r: R };
+  let lo = 0, hi = R, best = paths;
+  for (let i = 0; i < 8; i++) { const m = (lo + hi) / 2, q = at(m); if (fits(q)) { lo = m; best = q; } else hi = m; }
+  return { paths: best, r: lo };
+}
 function baseOutline(O) {                      // without the tab
-  const key = O.key + '|' + [S.margin, S.notch, S.fill] + '|' + A.shapes.map(s => s.role === 'off' ? 0 : 1).join('');
+  const key = O.key + '|' + [S.margin, S.notch, S.fill] + '|' + A.shapes.map(s => s.role === 'off' ? 0 : S.corner != null && s.role === 'raise' && !isCut(s) ? 2 : 1).join('') + (S.corner == null ? '' : [S.corner, S.bprof, S.bsides, S.bbw]);
   return cached('base', key, () => {
     const all = []; A.shapes.forEach((s, i) => { if (s.role !== 'off') all.push(...O.paths[i]); });
     let b = grow(union(all), S.margin + S.notch);
     if (S.notch > 0) b = grow(b, -S.notch);
     b = union(b);
     if (S.fill) b = union(b.filter(p => C.Clipper.Orientation(p)));
+    const sq = b.map(p => C.Clipper.Orientation(p) ? squareCorners(p) : { path: p, radii: [] }), radii = sq.flatMap(q => q.radii).sort((x, y) => x - y);
+    let corner = radii.length ? radii[radii.length >> 1] : S.margin, limit = null;
+    if (S.corner != null) {
+      const stand = []; A.shapes.forEach((s, i) => { if (s.role === 'raise' && !isCut(s)) stand.push(...O.paths[i]); });
+      const q = roundCorners(union(sq.map(x => x.path)), S.corner, union(stand)); b = q.paths; corner = S.corner;
+      if (q.r < S.corner - 0.05) limit = q.r;
+    }
     // Balance point, so the automatic tab makes the keychain hang straight.
     let a = 0, mx = 0;
     for (const p of b) for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length], cr = p[i].X * q.Y - q.X * p[i].Y; a += cr; mx += (p[i].X + q.X) * cr; }
-    return { paths: b, cx: a ? mx / (3 * a) / CS : 0 };
+    return { paths: b, cx: a ? mx / (3 * a) / CS : 0, corner, limit };
   });
 }
 function topAt(paths, x) {
@@ -722,7 +761,7 @@ function withTab(B) {
 }
 function buildGeometry() {
   const O = outlines(), vis = visibleRegions(O), B = baseOutline(O), T = withTab(B);
-  const notes = { reduced: [], islands: 0 };
+  const notes = { reduced: [], islands: 0, corner: B.limit };
   // Pieces keep clear of the ring hole.
   let regions = vis;
   if (T.tab) {
@@ -761,7 +800,7 @@ function buildGeometry() {
   }
   const bpos = [];
   for (const sh of baseShapes) { const r = solid(sh, S.baseH, S.bprof, wTop, wBot, S.bbh, S.bsegs); for (const v of r.pos) bpos.push(v); if (r.reduced) notes.baseBevel = true; }
-  return { O, regions, pieces, basePos: new Float32Array(bpos), tab: T.tab, notes };
+  return { O, regions, pieces, basePos: new Float32Array(bpos), tab: T.tab, corner: B.corner, notes };
 }
 
 /* ======================================================================
@@ -884,6 +923,7 @@ function rebuildNow() {
     const w = [];
     if (G.notes.islands > 1) w.push(`Base is in ${G.notes.islands} loose parts: ${G.notes.holes ? 'a hole cuts it apart, or the margin is too small' : 'raise the margin'}`);
     const nr = G.notes.reduced; if (nr.length) w.push(`Bevel narrowed to fit: ${nr.slice(0, 2).join(', ')}${nr.length > 2 ? ` and ${nr.length - 2} more` : ''}`);
+    if (G.notes.corner != null) w.push(`Corners rounded ${G.notes.corner.toFixed(1)} mm, the most that fits: raise the margin for more`);
     if (G.notes.baseBevel) w.push('Base bevel narrowed to fit');
     $('warn').textContent = w.join(' · '); $('warn').hidden = !w.length;
     if (refit || regrid) { applyTheme(); regrid = false; }
@@ -1132,6 +1172,7 @@ const FIELDS = [
   ['s-art', 'gap', 'Gap between shapes', 0, 1.5, 0.05, 'mm', 0, 'Smallest gap kept between shapes, where the base shows as a thin line. 0 lets them touch'],
   ['s-base', 'baseH', 'Height', 0.4, 6, 0.1, 'mm', 0.1, ''],
   ['s-base', 'margin', 'Margin past the artwork', 0, 6, 0.1, 'mm', 0, ''],
+  ['s-base', 'corner', 'Corner roundness', 0, 15, 0.1, 'mm', 0, 'Radius of the corners of the base. 0 makes the corners between straight sides square'],
   ['s-base', 'notch', 'Fill narrow notches', 0, 6, 0.1, 'mm', 0, 'Rounds off tight inside corners of the outline'],
   ['s-bb', 'bbw', 'Width', 0, 2, 0.05, 'mm', 0, ''],
   ['s-bb', 'bbh', 'Height', 0, 2, 0.05, 'mm', 0, ''],
@@ -1162,7 +1203,7 @@ function setField(key, v) {
 }
 function syncSettings() {
   for (const [, key] of FIELDS) {
-    let v = S[key]; if (v == null) v = G && G.tab ? G.tab[key[1]] : 0;
+    let v = S[key]; if (v == null) v = key === 'corner' ? +(G ? G.corner : S.margin).toFixed(1) : G && G.tab ? G.tab[key[1]] : 0;
     v = +v.toFixed(2); const r = $(key + '-r');
     if (v > +r.max) r.max = Math.ceil(v * 1.5); if (v < +r.min && v < 0) r.min = Math.floor(v * 1.5);
     put($(key), v); put(r, v);
@@ -1234,7 +1275,7 @@ async function openProject(file) {
   if (!d || d.app !== PROJECT_APP || !d.svg) { say('That file is not an SVG Keychain Layers project.', true); return; }
   if (!loadSVG(d.svg, d.name + '.svg')) return;
   if (!Array.isArray(d.shapes) || d.shapes.length !== A.shapes.length) { say('The artwork opened, but its saved heights and groups did not match it.', true); return; }
-  refit = true; restore(JSON.stringify({ S: d.S, shapes: d.shapes, groups: d.groups, nextG: d.nextG })); undoS = []; dirty = false;
+  refit = true; restore(JSON.stringify({ S: { corner: null, ...d.S }, shapes: d.shapes, groups: d.groups, nextG: d.nextG })); undoS = []; dirty = false;
   say(`Opened ${file.name}.`);
 }
 const slug = s => (s || 'keychain').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'keychain';
