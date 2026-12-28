@@ -178,6 +178,7 @@ main { position: relative; min-width: 0; min-height: 0; }
       <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
       <button id="top">Top view</button>
       <button id="fit">Fit view</button>
+      <button id="shot" title="Download a picture of the keychain from this angle, without the grid or the selection outline">Save image</button>
       <div class="info"><button aria-label="Help and shortcuts">i</button>
         <div class="pop">
           <h3>Select</h3>
@@ -856,6 +857,37 @@ function fitView(top) {
   camera.position.copy(sph.center).addScaledVector((top === true ? new THREE.Vector3(0, -0.001, 1) : new THREE.Vector3(0, -0.5, 0.86)).normalize(), d);
   controls.target.copy(sph.center); controls.update(); need = true;
 }
+// A PNG of the keychain as it is seen now, trimmed to it, without the grid or the selection outline.
+function takePicture(long = 2400) {
+  const W = view.clientWidth, H = view.clientHeight, v = new THREE.Vector3();
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, front = Infinity;
+  camera.updateMatrixWorld();
+  for (const m of [baseMesh, ...pieceGroup.children]) {
+    const p = m.visible && m.geometry && m.geometry.attributes.position; if (!p) continue; m.updateMatrixWorld();
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+      front = Math.min(front, -v.z);
+      if (v.z > -camera.near) { x0 = y0 = -Infinity; x1 = y1 = Infinity; continue; }   // zoomed in past it: keep the whole view
+      v.applyMatrix4(camera.projectionMatrix);
+      const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+  }
+  const pad = Math.max(x1 - x0, y1 - y0) * 0.06;
+  x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(W, x1 + pad); y1 = Math.min(H, y1 + pad);
+  if (!(x1 - x0 > 1 && y1 - y0 > 1)) return Promise.resolve(null);      // the keychain is out of sight
+  const w = x1 - x0, h = y1 - y0, k = Math.min(long, renderer.capabilities.maxTextureSize) / Math.max(w, h), ratio = renderer.getPixelRatio(), near = camera.near;
+  const hide = [grid, selLines].filter(Boolean); for (const o of hide) o.visible = false;
+  try {
+    renderer.setPixelRatio(1); renderer.setSize(Math.round(w * k), Math.round(h * k), false);
+    camera.near = Math.max(near, front * 0.8);  // finer depth: crisp edges where shapes meet the base
+    camera.setViewOffset(W, H, x0, y0, w, h); renderer.render(scene, camera);
+    return new Promise(done => renderer.domElement.toBlob(done, 'image/png'));
+  } finally {                                   // back to the normal view before anything is shown
+    camera.near = near; camera.clearViewOffset(); for (const o of hide) o.visible = true;
+    renderer.setPixelRatio(ratio); sizeCanvas(); renderer.render(scene, camera);
+  }
+}
 // If the computer is too busy to turn the view smoothly, draw fewer pixels while it moves and go back to
 // full sharpness as soon as it stops.
 let ease = 1, slow = 0, lastFrame = 0;
@@ -1220,6 +1252,11 @@ $('baseColor').addEventListener('input', e => { pushUndo('basecolor'); S.baseCol
 $('tab-auto').addEventListener('click', () => { pushUndo('auto'); S.tx = S.ty = null; rebuild(); });
 $('fit').addEventListener('click', () => { applyTheme(); fitView(); });
 $('top').addEventListener('click', () => fitView(true));
+$('shot').addEventListener('click', async () => {
+  if (!G) return;
+  const png = await takePicture(); if (!png) { say('The keychain is out of view. Press Fit view and try again.', true); return; }
+  saveBlob(png, `${slug(A.name)}_preview.png`); say(`${slug(A.name)}_preview.png saved.`);
+});
 
 /* ---------- undo / redo ---------- */
 let undoS = [], redoS = [], lastTag = '', lastT = 0, holding = false;
@@ -1525,7 +1562,7 @@ for (const by of ['color', 'group']) $('ex-' + by).addEventListener('click', () 
   say(bad.length ? `${name} saved, but these are not fully closed: ${bad.map(p => p.name).join(', ')}.` : `${name} saved with ${parts.length} STL files, all watertight.`, bad.length > 0);
 }));
 
-window.__kc = { S, A, sel, G: () => G, loadSVG, rebuildNow, buildWhole, buildParts, build3MF, to3MF, checkMesh, toSTL, zip, camera, membersOf, renderList, meshes };
+window.__kc = { S, A, sel, G: () => G, loadSVG, rebuildNow, buildWhole, buildParts, build3MF, to3MF, checkMesh, toSTL, zip, camera, membersOf, renderList, meshes, takePicture };
 syncSettings();
 loadSVG(SAMPLE, 'sample.svg');
 </script>
