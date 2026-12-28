@@ -407,8 +407,16 @@ function isHidden(node) {
 }
 // Filaments chosen for colors: S.fils[hex] = { b: brand, t: type, n: color name }.
 const filLabel = f => [f.n, f.t, /^bambu/i.test(f.b || '') ? '' : f.b].filter(Boolean).join(', ');
+const filShort = f => f.n || f.t;
+// What lists and files call a shape or group: "Bone White - flor-central" once its color is a filament.
+function withColor(name, hex) {
+  const f = S.fils[hex]; if (!f) return name;
+  const c = filShort(f); return name.toLowerCase().startsWith(c.toLowerCase()) ? name : `${c} - ${name}`;
+}
+const oneColor = ids => ids.every(i => A.shapes[i].color === A.shapes[ids[0]].color) ? A.shapes[ids[0]].color : null;
+const groupLabel = g => withColor(A.groups[g].name, oneColor(membersOf(g)));
 function colorName(hex) {
-  const own = S.fils && S.fils[hex]; if (own) return filLabel(own);
+  const own = S.fils && S.fils[hex]; if (own) return filShort(own);
   const hsl = {}; new THREE.Color(hex).getHSL(hsl, THREE.SRGBColorSpace);
   const h = hsl.h * 360, { s, l } = hsl;
   if (l < 0.1) return 'Black';
@@ -1425,7 +1433,9 @@ function syncList() {
   for (const r of rows) {
     const n = r.ids.filter(i => sel.has(i)).length, h = common(r.ids, s => s.h), role = common(r.ids, s => s.role);
     r.el.classList.toggle('on', n === r.ids.length); r.el.classList.toggle('part', n > 0 && n < r.ids.length);
-    r.nm.textContent = r.nm.title = r.kind === 'g' ? A.groups[r.gid].name : A.shapes[r.ids[0]].name;
+    const s0 = A.shapes[r.ids[0]], plain = r.kind.includes('kid') && oneColor(membersOf(r.gid)), fil = S.fils[oneColor(r.ids)];   // inside a group of one color its name says it already
+    r.nm.textContent = r.kind === 'g' ? groupLabel(r.gid) : plain ? s0.name : withColor(s0.name, s0.color);
+    r.nm.title = r.nm.textContent + (fil ? ` (${[fil.b, fil.t].filter(Boolean).join(' ')})` : '');
     r.sw.style.background = swatch(r.ids);
     const covered = r.kind !== 'g' && G && role === 'raise' && !isCut(A.shapes[r.ids[0]]) && G.pieces[r.ids[0]] && !G.pieces[r.ids[0]].pos.length;
     r.bd.textContent = ROLE[role] || (covered ? 'covered' : r.kind === 'g' ? r.ids.length : '');
@@ -1472,7 +1482,7 @@ function sceneColors() {                        // → [{ color, name, group, co
   const keys = colorKeys(), found = [], loose = new Map();
   for (const g of new Set(A.shapes.map(s => s.group))) {
     const ids = membersOf(g), one = ids.every(i => keys[i] === keys[ids[0]]);
-    if (one && ids.length > 1) found.push({ key: keys[ids[0]], color: A.shapes[ids[0]].color, name: A.groups[g].name, group: g, count: ids.length });
+    if (one && ids.length > 1) found.push({ key: keys[ids[0]], color: A.shapes[ids[0]].color, name: groupLabel(g), group: g, count: ids.length });
     else for (const i of ids) { const L = loose.get(keys[i]); if (!L || (one && !L.group)) loose.set(keys[i], { key: keys[i], color: A.shapes[i].color, name: colorName(keys[i]), group: one ? g : null, count: one ? 1 : '' }); }
   }
   for (const [k, v] of loose) if (!found.some(f => f.key === k)) found.push(v);
@@ -1586,7 +1596,7 @@ const PLAIN_NAME = /^(Black|White|Gray|Cream|Maroon|Red|Brown|Orange|Yellow|Gree
 function nameGroups(before) {                   // groups still called after their color get the filament's name
   for (const g of new Set(A.shapes.map(s => s.group))) {
     const ids = membersOf(g), color = A.shapes[ids[0]].color, was = A.groups[g].name;
-    if (ids.length > 1 && S.fils[color] && ids.every(i => A.shapes[i].color === color) && ids.some(i => before[i] !== color) && (PLAIN_NAME.test(was) || Object.values(S.fils).some(f => filLabel(f) === was))) A.groups[g].name = filLabel(S.fils[color]);
+    if (ids.length > 1 && S.fils[color] && ids.every(i => A.shapes[i].color === color) && ids.some(i => before[i] !== color) && (PLAIN_NAME.test(was) || Object.values(S.fils).some(f => filShort(f) === was))) A.groups[g].name = filShort(S.fils[color]);
   }
 }
 const usedFilaments = () => [...new Set([S.baseColor, ...A.shapes.filter((s, i) => G && G.pieces[i] && G.pieces[i].pos.length).map(s => s.color)])].map(h => S.fils[h]).filter(Boolean);
@@ -1716,6 +1726,7 @@ function pushUndo(tag) {                        // one step per slider drag or t
 }
 function restore(json) {
   const d = JSON.parse(json); Object.assign(S, d.S); d.shapes.forEach((m, i) => Object.assign(A.shapes[i], m)); A.groups = d.groups; A.nextG = d.nextG;
+  for (const f of Object.values(S.fils)) for (const g of Object.values(A.groups)) if (g.name.startsWith(filLabel(f))) g.name = filShort(f) + g.name.slice(filLabel(f).length);   // older projects: "Gold, PLA Basic"
   if (document.activeElement) document.activeElement.blur();
   lastTag = ''; dirty = true; renderList(); syncSettings(); rebuild();
 }
@@ -1866,7 +1877,7 @@ async function buildParts(by) {
   const M = await manifoldReady; rebuildNow();
   const parts = [{ name: 'base', pos: fuse(M, [G.basePos]) }], keys = by === 'color' ? colorKeys() : A.shapes.map(s => s.group), seen = new Map();
   A.shapes.forEach((_, i) => { if (G.pieces[i] && G.pieces[i].pos.length) seen.set(keys[i], [...(seen.get(keys[i]) || []), i]); });
-  for (const [k, ids] of seen) parts.push({ name: by === 'color' ? `${colorName(k)}_${k.slice(1)}` : ids.length === 1 && membersOf(k).length === 1 ? A.shapes[ids[0]].name : A.groups[k].name, pos: fuse(M, ids.flatMap(i => pieceSoups(i, S.baseH, 0))) });
+  for (const [k, ids] of seen) parts.push({ name: by === 'color' ? `${colorName(k)}_${k.slice(1)}` : ids.length === 1 && membersOf(k).length === 1 ? withColor(A.shapes[ids[0]].name, A.shapes[ids[0]].color) : groupLabel(k), pos: fuse(M, ids.flatMap(i => pieceSoups(i, S.baseH, 0))) });
   parts.forEach((p, i) => { p.file = `${slug(A.name)}_${String(i + 1).padStart(2, '0')}_${slug(p.name)}.stl`; });
   return parts;
 }
@@ -1880,7 +1891,7 @@ async function build3MF() {
   for (const i of order) {
     if (!G.pieces[i] || !G.pieces[i].pos.length) continue;
     const s = A.shapes[i], g = s.group && A.groups[s.group];
-    parts.push({ name: g ? `${g.name} - ${s.name}` : s.name, fil: fil(keys[i]), pos: fuse(M, pieceSoups(i, S.baseH, 0)) });
+    parts.push({ name: g && !(S.fils[s.color] && membersOf(s.group).length === 1) ? `${groupLabel(s.group)} - ${s.name}` : withColor(s.name, s.color), fil: fil(keys[i]), pos: fuse(M, pieceSoups(i, S.baseH, 0)) });
   }
   return { parts, colors };
 }
