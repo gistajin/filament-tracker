@@ -545,6 +545,27 @@ function turn(r, i) {                        // normals (into the material) of t
 }
 // Tips of slits sharper than the corner limit are doubled, so the bevel has a point for each side.
 const splitSlits = r => r.flatMap((p, i) => { const t = turn(r, i); return t.reflex && t.k < 2 / MITER ** 2 ? [p, p] : [p]; });
+// The bevel carries on the two sides of an inside corner until they meet. Between straight sides that is a crisp corner,
+// but at the tip of something curved the sides are only stubs, and it would leave a wedge far past the tip. Such a tip
+// becomes a tiny curve (0.03 mm), so the bevel goes around it at its normal width.
+function softTips(r, w) {
+  const n = r.length, len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const straight = (i, d) => {                  // length of the nearly straight run that starts at point i
+    let a = r[i], b = r[(i + d + n) % n], L = len(a, b); const ux = (b[0] - a[0]) / (L || 1), uy = (b[1] - a[1]) / (L || 1);
+    for (let k = 2; k < n && L < 3 * w; k++) { a = b; b = r[(((i + d * k) % n) + n) % n]; const l = len(a, b); if ((b[0] - a[0]) * ux + (b[1] - a[1]) * uy < 0.985 * l) break; L += l; }
+    return L;
+  };
+  return r.flatMap((p, i) => {
+    const t = turn(r, i); if (!t.reflex || t.dup || t.k > 0.8) return [p];                 // right angles stay crisp
+    const reach = w * Math.sqrt(Math.max(0, 2 - t.k) / Math.max(t.k, 1e-3));               // how far past the tip the sides would go on
+    if (Math.min(straight(i, -1), straight(i, 1)) > reach) return [p];
+    const a = r[(i + n - 1) % n], b = r[(i + 1) % n], la = len(p, a), lb = len(p, b), da = Math.min(0.03, 0.4 * la) / la, db = Math.min(0.03, 0.4 * lb) / lb;
+    const A = [p[0] + da * (a[0] - p[0]), p[1] + da * (a[1] - p[1])], B = [p[0] + db * (b[0] - p[0]), p[1] + db * (b[1] - p[1])];
+    const m = Math.ceil(Math.acos(Math.max(-1, Math.min(1, t.k - 1))) / 0.4), out = [];
+    for (let k = 0; k <= m; k++) { const u = k / m, v = 1 - u; out.push([0, 1].map(d => Math.round((v * v * A[d] + 2 * u * v * p[d] + u * u * B[d]) * 1000) / 1000)); }
+    return out.filter((q, k) => !k || q[0] !== out[k - 1][0] || q[1] !== out[k - 1][1]);
+  });
+}
 // How many separate stretches of an outline pass a test (asked at the middle of each side).
 function stretches(t, test) {
   let n = 0;
@@ -886,7 +907,7 @@ function extrudeShape(shape, layers, bridge) {       // → { pos, ok }
 }
 // Thin parts cannot take the full bevel: narrow it on that piece until it fits, down to a straight edge.
 function solid(shape, H, prof, wTop, wBot, h, segs, sink = 0, flat = 0) {     // flat: how much of the top must stay flat
-  let r = null;
+  let r = null; const w = prof !== 'none' && h > 0 ? Math.max(wTop, wBot) : 0;
   const foot = flat ? [shape.outer, ...shape.holes].map(toC) : null, need = flat && areaC(foot) * flat;
   for (const f of [1, 0.75, 0.5, 0.3, 0.15, 0]) {
     if (flat && f && wTop > 0 && areaC(grow(foot, -wTop * f)) < need) continue;
@@ -894,6 +915,10 @@ function solid(shape, H, prof, wTop, wBot, h, segs, sink = 0, flat = 0) {     //
     if (sink) L.unshift({ z: -sink, inset: 0 });
     r = extrudeShape(shape, L);
     if (!r.ok && (f === 1 || f === 0.5)) { const q = extrudeShape(shape, L, true); if (q.ok) return { pos: q.pos, reduced: f < 1 }; }
+    if (r.ok && f && w > 0) {                   // same bevel, but going around the tips of curved notches
+      const outer = softTips(shape.outer, w * f), holes = shape.holes.map(q => softTips(q, w * f));
+      if (outer.length !== shape.outer.length || holes.some((q, i) => q.length !== shape.holes[i].length)) { const q = extrudeShape({ ...shape, outer, holes }, L); if (q.ok && checkMesh(q.pos).ok) r = q; }
+    }
     if (r.ok || f === 0) return { pos: r.pos, reduced: f < 1 };
   }
 }
