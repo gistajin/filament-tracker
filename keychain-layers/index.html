@@ -158,6 +158,7 @@ main { position: relative; min-width: 0; min-height: 0; }
       <section id="s-art"><h2>Artwork</h2></section>
       <section id="s-base">
         <div class="h2row"><h2>Base</h2><button id="baseColor" title="Base color" aria-label="Base color" aria-haspopup="true"></button></div>
+        <div class="seg" data-key="bmode"><button data-v="free" title="A base with the margin and the corners you choose">With margin</button><button data-v="match" title="The base has exactly the outline of the artwork, corners included">Match art</button><button data-v="none" title="Only the shapes, each one going all the way down in its own color">No base</button></div>
       </section>
       <section id="s-bb"><h2>Base bevel</h2>
         <div class="seg" data-key="bprof"><button data-v="round">Round</button><button data-v="chamfer">Chamfer</button><button data-v="cove">Cove</button><button data-v="none">None</button></div>
@@ -212,6 +213,7 @@ main { position: relative; min-width: 0; min-height: 0; }
             <dt>Starts at</dt><dd>How far above the base a shape begins. 0 on a shape over a whole one makes it cut in again</dd>
             <dt>Gap</dt><dd>The left side sets it for every shape; “Gap around” on the right changes only the selected ones</dd>
             <dt>Color square</dt><dd>Pick a color already in use to move the shape into that group, one of your filaments, or any other color</dd>
+            <dt>Base</dt><dd>“Match art” copies the outline of the artwork; raise the margin to grow it evenly. “No base” leaves only the shapes, thicker, and the gap goes to 0 so they hold together</dd>
             <dt>Drag the tab</dt><dd>Move the ring tab around the base</dd>
           </dl>
           <h3>View</h3>
@@ -307,6 +309,7 @@ const SAMPLE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260">
    ====================================================================== */
 const S = {
   size: 45, gap: 0.4, whole: true,
+  bmode: 'free', free: null,                             // base: 'free' = own margin and corners (kept in `free` while matching), 'match' = the artwork's outline, 'none'
   baseH: 2, margin: 2, corner: null, notch: 1, fill: true, baseColor: '#5c1226', fils: {}, printer: 'A1',
   bprof: 'round', bbw: 0.3, bbh: 0.3, bsegs: 1, bsides: 'both',
   prof: 'round', bw: 0.3, bh: 0.3, segs: 1,
@@ -929,7 +932,8 @@ function solid(shape, H, prof, wTop, wBot, h, segs, sink = 0, flat = 0) {     //
 const memo = {};
 const cached = (slot, key, fn) => { if (!memo[slot] || memo[slot].key !== key) memo[slot] = { key, val: fn() }; return memo[slot].val; };
 // Raised pieces stay this far from a hole through the base, so the base can keep its bevel there.
-const holeLedge = () => Math.max(S.gap, S.bprof === 'none' || S.bsides === 'bottom' ? 0 : S.bbw);
+const noBase = () => S.bmode === 'none', usesBase = () => !noBase() || S.tab;      // without a base, its color is the ring's
+const holeLedge = () => noBase() ? 0 : Math.max(S.gap, S.bprof === 'none' || S.bsides === 'bottom' ? 0 : S.bbw);
 const bevOf = s => s.bev || S;                  // a shape's own bevel, or the one on the left
 const isCut = s => s.role === 'cut' || s.role === 'hole' || (s.role === 'raise' && !(s.h > 0));
 
@@ -1104,10 +1108,7 @@ function baseOutline(O) {                      // without the tab
       const q = roundCorners(union(sq.map(x => x.path)), S.corner, union(stand)); b = q.paths; corner = S.corner;
       if (q.r < S.corner - 0.05) limit = q.r;
     }
-    // Balance point, so the automatic tab makes the keychain hang straight.
-    let a = 0, mx = 0;
-    for (const p of b) for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length], cr = p[i].X * q.Y - q.X * p[i].Y; a += cr; mx += (p[i].X + q.X) * cr; }
-    return { paths: b, cx: a ? mx / (3 * a) / CS : 0, corner, limit, least };
+    return { paths: b, cx: balance(b), corner, limit, least };
   });
 }
 function topAt(paths, x) {
@@ -1118,7 +1119,7 @@ function topAt(paths, x) {
   }
   return best / CS;
 }
-function withTab(B) {
+function withTab(B, fill = S.fill) {
   if (!S.tab || !B.paths.length) return { paths: B.paths, tab: null };
   const r = S.hole / 2, R = r + S.rim, x = S.tx ?? B.cx;
   let y = S.ty;
@@ -1146,13 +1147,23 @@ function withTab(B) {
   const f = 1.5, soft = grow(grow(U, f), -f);  // rounded inside corners where the tab meets the base
   // Keep only the fillets that touch the tab, whole, so the rest of the outline stays as it was.
   const reach = grow(union(add), 0.05);
-  const fillets = clip(soft, U, C.ClipType.ctDifference).filter(p => C.Clipper.Orientation(p) && areaC(clip([p], reach, C.ClipType.ctIntersection)) > 1e-4);
+  const close = noBase() && grow(union(add), f);   // without a base, none that run on between the shapes
+  const fillets = clip(soft, U, C.ClipType.ctDifference).filter(p => !(close && areaC(clip([p], close, C.ClipType.ctDifference)) > 0.01)).filter(p => C.Clipper.Orientation(p) && areaC(clip([p], reach, C.ClipType.ctIntersection)) > 1e-4);
   U = union([...U, ...grow(fillets, 0.01, C.JoinType.jtMiter)]);
-  if (S.fill) U = U.filter(p => C.Clipper.Orientation(p));
+  if (fill) U = U.filter(p => C.Clipper.Orientation(p));
   return { paths: U, tab: { x, y, r, R } };
 }
+// Without a base the ring holds on to the shapes themselves.
+function balance(b) {                           // x of the balance point, so the automatic tab makes the keychain hang straight
+  let a = 0, mx = 0;
+  for (const p of b) for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length], cr = p[i].X * q.Y - q.X * p[i].Y; a += cr; mx += (p[i].X + q.X) * cr; }
+  return a ? mx / (3 * a) / CS : 0;
+}
+const shapesOutline = vis => cached('solo', S.bmode + (soloOf.get(vis) || (soloOf.set(vis, ++soloN), soloN)), () => { const paths = union(vis.filter(Boolean).flat()); return { paths, cx: balance(paths) }; });
+const soloOf = new WeakMap(); let soloN = 0;
 function buildGeometry() {
-  const O = outlines(), stack = stacking(O), vis = visibleRegions(O, stack.on), B = baseOutline(O), T = withTab(B);
+  const O = outlines(), stack = stacking(O), vis = visibleRegions(O, stack.on), none = noBase(), under0 = none ? S.baseH : 0;
+  const B = none ? { ...shapesOutline(vis), corner: S.corner ?? 0, limit: null, least: null } : baseOutline(O), T = withTab(B, !none && S.fill);
   const notes = { reduced: [], islands: 0, corner: B.limit, least: B.least };
   // Pieces keep clear of the ring hole.
   let regions = vis;
@@ -1161,21 +1172,21 @@ function buildGeometry() {
     regions = vis.map((p, i) => p && p.length && bbHit(O.bbs[i], kb, 20) ? clip(p, [keep], C.ClipType.ctDifference) : p);
   }
   // A base smaller than the artwork trims the pieces at its edge, so nothing hangs in the air.
-  if (S.margin < 0) regions = regions.map(p => {
+  if (!none && S.margin < 0) regions = regions.map(p => {
     if (!p || !p.length || areaC(clip(p, B.paths, C.ClipType.ctDifference)) < 1e-4) return p;
     notes.trimmed = true; return clip(p, B.paths, C.ClipType.ctIntersection);
   });
   regions = regions.map((p, i) => { const c = A.shapes[i].cache; return p && c && c.reg !== p && samePaths(p, c.reg) ? c.reg : p; });    // the same as last time: nothing to rebuild
   const pieces = A.shapes.map((s, i) => {
     const reg = regions[i]; if (!reg) return null;
-    const c = s.cache, bv = bevOf(s), flat = vis.small.has(i) ? 0.5 : 0, z = stack.z[i], under = z ? [...stack.on[i]] : [], bevelKey = [bv.prof, bv.bw, bv.bh, bv.segs, flat, z, ...under.map(stack.top)].join();
+    const c = s.cache, bv = bevOf(s), flat = vis.small.has(i) ? 0.5 : 0, z = stack.z[i], under = z ? [...stack.on[i]] : [], bevelKey = [bv.prof, bv.bw, bv.bh, bv.segs, flat, z, under0, ...under.map(stack.top)].join();
     if (c && c.reg === reg && c.h === s.h && c.key === bevelKey && c.under.length === under.length && c.under.every((q, k) => q === regions[under[k]])) { if (c.val.reduced) notes.reduced.push(s.name); return c.val; }
     const shapes = c && c.reg === reg ? c.val.shapes : treeToShapes(union(cutHairs(reg), true)).filter(t => areaC([toC(t.outer), ...t.holes.map(toC)]) > 0.02).map(dropCrumbs).map(orientShape).filter(Boolean);
     const pos = []; let reduced = false;
-    for (const sh of shapes) { const r = solid(sh, s.h, bv.prof, bv.bw, 0, bv.bh, bv.segs, 0, flat); for (const v of r.pos) pos.push(v); reduced ||= r.reduced; }
+    for (const sh of shapes) { const r = solid(sh, s.h, bv.prof, bv.bw, 0, bv.bh, bv.segs, z ? 0 : under0, flat); for (const v of r.pos) pos.push(v); reduced ||= r.reduced; }
     if (z) lifted(pos, z);
     const legs = z ? pillars(reg, z, under, stack.top, regions) : [];
-    for (const L of legs) for (const sh of L.shapes) for (const v of lifted(solid(sh, L.h, 'none', 0, 0, 0, 1).pos, L.from)) pos.push(v);
+    for (const L of legs) for (const sh of L.shapes) for (const v of lifted(solid(sh, L.h, 'none', 0, 0, 0, 1, L.from ? 0 : under0).pos, L.from)) pos.push(v);
     const val = { shapes, pos: new Float32Array(pos), reduced, flat, z, legs };
     s.cache = { reg, h: s.h, key: bevelKey, under: under.map(k => regions[k]), val };
     if (reduced) notes.reduced.push(s.name);
@@ -1188,19 +1199,24 @@ function buildGeometry() {
     const on = []; A.shapes.forEach((t, j) => { if (j > i && t.role === 'raise' && !isCut(t) && bbHit(O.bbs[i], O.bbs[j], holeLedge() * CS + 20)) on.push(...grow(O.paths[j], holeLedge())); });
     holeC.push(...(on.length ? clip(O.paths[i], on, C.ClipType.ctDifference) : O.paths[i])); notes.holes = true;
   });
-  const basePaths = clip(T.paths, holeC, C.ClipType.ctDifference);
+  let basePaths = T.paths;
+  if (none) {                                   // only the ring, a hair into the shapes it touches so they fuse
+    const mine = union(regions.filter(Boolean).flat());
+    basePaths = T.tab ? clip(grow(cutHairs(clip(T.paths, grow(mine, 0.02), C.ClipType.ctDifference)), 0.03, C.JoinType.jtMiter), T.paths, C.ClipType.ctIntersection) : [];
+  }
+  basePaths = clip(basePaths, holeC, C.ClipType.ctDifference);
   const baseShapes = treeToShapes(union(basePaths, true)).filter(t => areaC([toC(t.outer)]) > 0.05).map(dropCrumbs).map(orientShape).filter(Boolean);
-  notes.islands = baseShapes.length;
+  notes.islands = none ? union(cutHairs(union([...regions.filter(Boolean).flat(), ...basePaths]))).filter(p => C.Clipper.Orientation(p) && areaC([p]) > 0.05).length : baseShapes.length;
   let wTop = S.bsides === 'bottom' || S.bprof === 'none' ? 0 : S.bbw;
-  const wBot = S.bsides === 'top' ? 0 : S.bbw;
-  if (wTop > 0) {
+  const wBot = none || S.bsides === 'top' ? 0 : S.bbw, flush = S.bmode === 'match' && S.margin < S.bbw;
+  if (wTop > 0 && !none) {
     const stand = regions.filter(Boolean).flat();
     for (const f of [1, 0.75, 0.5, 0.25, 0]) {
-      if (!f || areaC(clip(stand, grow(basePaths, -wTop * f), C.ClipType.ctDifference)) < 0.02) { if (f < 1) notes.baseBevel = true; wTop *= f; break; }
+      if (!f || areaC(clip(stand, grow(basePaths, -wTop * f), C.ClipType.ctDifference)) < 0.02) { if (f < 1 && !flush) notes.baseBevel = true; wTop *= f; break; }
     }
   }
   const bpos = [];
-  for (const sh of baseShapes) { const r = solid(sh, S.baseH, S.bprof, wTop, wBot, S.bbh, S.bsegs); for (const v of r.pos) bpos.push(v); if (r.reduced) notes.baseBevel = true; }
+  for (const sh of baseShapes) { const r = solid(sh, none ? Math.max(S.baseH, 1) : S.baseH, S.bprof, wTop, wBot, S.bbh, S.bsegs); for (const v of r.pos) bpos.push(v); if (r.reduced) notes.baseBevel = true; }
   return { O, stack, regions, pieces, basePos: new Float32Array(bpos), tab: T.tab, corner: B.corner, notes };
 }
 
@@ -1354,12 +1370,13 @@ function rebuildNow() {
     const box = new THREE.Box3().setFromObject(baseMesh).union(new THREE.Box3().setFromObject(pieceGroup)), z = box.getSize(new THREE.Vector3());
     $('dims').textContent = `${z.x.toFixed(1)} × ${z.y.toFixed(1)} × ${z.z.toFixed(1)} mm`;
     const w = [];
-    if (G.notes.islands > 1) w.push(`Base is in ${G.notes.islands} loose parts: ${G.notes.holes ? 'a hole cuts it apart, or the margin is too small' : 'raise the margin'}`);
+    if (G.notes.islands > 1) w.push(noBase() ? `The keychain is in ${G.notes.islands} loose parts: ${S.gap > 0 ? 'set the gap to 0, or use a base' : 'some shapes do not touch, a base would join them'}`
+      : `Base is in ${G.notes.islands} loose parts: ${G.notes.holes ? 'a hole cuts it apart, or the margin is too small' : S.bmode === 'match' ? 'raise the margin or “Fill narrow notches”' : 'raise the margin'}`);
     const nr = G.notes.reduced; if (nr.length) w.push(`Bevel narrowed to fit: ${nr.slice(0, 2).join(', ')}${nr.length > 2 ? ` and ${nr.length - 2} more` : ''}`);
     if (G.notes.corner != null) w.push(`Corners rounded ${G.notes.corner.toFixed(1)} mm, the most that fits: raise the margin for more`);
     if (G.notes.least != null) w.push(`Margin stopped at ${G.notes.least.toFixed(1)} mm: any less and no base is left`);
     if (G.notes.trimmed) w.push('Shapes trimmed at the edge of the base');
-    if (G.notes.baseBevel) w.push('Base bevel narrowed to fit');
+    if (G.notes.baseBevel) w.push(`${noBase() ? 'Ring' : 'Base'} bevel narrowed to fit`);
     $('warn').textContent = w.join(' · '); $('warn').hidden = !w.length;
     if (refit || regrid) { applyTheme(); regrid = false; }
     if (refit) { fitView(); refit = false; }
@@ -1554,7 +1571,7 @@ function sceneColors() {                        // → [{ color, name, group, co
     else for (const i of ids) { const L = loose.get(keys[i]); if (!L || (one && !L.group)) loose.set(keys[i], { key: keys[i], color: A.shapes[i].color, name: colorName(keys[i]), group: one ? g : null, count: one ? 1 : '' }); }
   }
   for (const [k, v] of loose) if (!found.some(f => f.key === k)) found.push(v);
-  if (!found.some(f => f.color === S.baseColor)) found.push({ color: S.baseColor, name: 'Base color', group: null, count: '' });
+  if (usesBase() && !found.some(f => f.color === S.baseColor)) found.push({ color: S.baseColor, name: 'Base color', group: null, count: '' });
   return found;
 }
 let colorAnchor = null;                         // the square that opened the menu; the base's one colors the base
@@ -1667,7 +1684,7 @@ function nameGroups(before) {                   // groups still called after the
     if (ids.length > 1 && S.fils[color] && ids.every(i => A.shapes[i].color === color) && ids.some(i => before[i] !== color) && (PLAIN_NAME.test(was) || Object.values(S.fils).some(f => filShort(f) === was))) A.groups[g].name = filShort(S.fils[color]);
   }
 }
-const usedFilaments = () => [...new Set([S.baseColor, ...A.shapes.filter((s, i) => G && G.pieces[i] && G.pieces[i].pos.length).map(s => s.color)])].map(h => S.fils[h]).filter(Boolean);
+const usedFilaments = () => [...new Set([...(usesBase() ? [S.baseColor] : []), ...A.shapes.filter((s, i) => G && G.pieces[i] && G.pieces[i].pos.length).map(s => s.color)])].map(h => S.fils[h]).filter(Boolean);
 function presetHint() {                         // the 3MF carries PLA settings
   const other = [...new Set(usedFilaments().filter(f => material(f.t) !== 'PLA').map(f => f.t))];
   return other.length ? ` The 3MF is set up for PLA Basic: choose the ${other.join(' and ')} preset in your slicer before printing.` : '';
@@ -1680,8 +1697,8 @@ function useFilament(f) {
 $('fil-all').addEventListener('click', () => {
   if (!shown.length) return; closeColors(); pushUndo('filall' + performance.now());
   const keys = colorKeys(), before = A.shapes.map(s => s.color), base = S.baseColor, to = new Map();
-  for (const k of new Set([base, ...keys])) to.set(k, claimColor(closest(k, shown)[0]));
-  A.shapes.forEach((s, i) => { s.color = to.get(keys[i]); }); S.baseColor = to.get(base); nameGroups(before);
+  for (const k of new Set([...(usesBase() ? [base] : []), ...keys])) to.set(k, claimColor(closest(k, shown)[0]));
+  A.shapes.forEach((s, i) => { s.color = to.get(keys[i]); }); S.baseColor = to.get(base) ?? base; nameGroups(before);
   if (G) drawModel(); renderList(); syncSettings();
   const n = new Set(to.values()).size; say(`${to.size} colors matched to ${n} filament${n === 1 ? '' : 's'}.${n < to.size ? ' Some colors now share one.' : ''}${presetHint()}`, !!presetHint());
 });
@@ -1745,7 +1762,7 @@ for (const [sec, key, label, lo, hi, step, unit, min, tip] of FIELDS) {
   const f = document.createElement('div'); f.className = 'field'; f.dataset.f = key; if (tip) f.title = tip;
   f.innerHTML = `<label for="${key}">${label}</label><div class="num"><input type="number" id="${key}" step="${step}"><span>${unit}</span></div><input type="range" id="${key}-r" min="${lo}" max="${hi}" step="${step}" aria-label="${label}">`;
   $(sec).append(f);
-  for (const id of [key, key + '-r']) $(id).addEventListener('input', e => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= min) setField(key, v); });
+  for (const id of [key, key + '-r']) $(id).addEventListener('input', e => { const v = parseFloat(e.target.value); if (isFinite(v) && v >= (key === 'baseH' && noBase() ? 0 : min)) setField(key, v); });
   $(key).addEventListener('blur', () => syncSettings());
 }
 $('s-art').insertAdjacentHTML('beforeend', '<label class="check" title="Details too small for the gap, like the parts of an eye, touch each other instead of being eaten away by it"><input type="checkbox" id="whole"> Keep small details whole</label>');
@@ -1758,6 +1775,16 @@ function setField(key, v) {
   S[key] = v;
   syncSettings(); rebuild();
 }
+// Matching puts the margin and the corners aside; the ones chosen before come back with “With margin”.
+function setBase(mode) {
+  if (mode === S.bmode) return;
+  if (mode === 'match') { S.free = { margin: S.margin, corner: S.corner, notch: S.notch }; S.margin = 0; S.corner = null; S.notch = 0.1; }
+  else if (S.free) { Object.assign(S, S.free); S.free = null; }
+  if (mode === 'none' && S.gap > 0) { S.freeGap = S.gap; S.gap = 0; }                   // nothing else would hold the shapes together
+  else if (S.bmode === 'none' && S.freeGap) { if (!S.gap) S.gap = S.freeGap; S.freeGap = 0; }
+  if (S.bmode === 'none') S.baseH = Math.max(S.baseH, 0.4);
+  S.bmode = mode;
+}
 function syncSettings() {
   for (const [, key] of FIELDS) {
     let v = S[key]; if (v == null) v = key === 'corner' ? +(G ? G.corner : S.margin).toFixed(1) : G && G.tab ? G.tab[key[1]] : 0;
@@ -1767,10 +1794,14 @@ function syncSettings() {
   }
   for (const s of document.querySelectorAll('.seg[data-key]')) for (const b of s.children) b.setAttribute('aria-pressed', b.dataset.v === S[s.dataset.key]);
   $('fill').checked = S.fill; $('whole').checked = S.whole; $('tab').checked = S.tab; $('baseColor').style.background = S.baseColor; $('printer').value = BAMBU[S.printer] ? S.printer : 'A1';
-  for (const [k, on] of [['bbw', S.bprof !== 'none'], ['bbh', S.bprof !== 'none'], ['bsegs', S.bprof === 'round' || S.bprof === 'cove'], ['bw', S.prof !== 'none'], ['bh', S.prof !== 'none'], ['segs', S.prof === 'round' || S.prof === 'cove'], ['hole', S.tab], ['rim', S.tab], ['tx', S.tab], ['ty', S.tab]]) document.querySelector(`[data-f=${k}]`).classList.toggle('off', !on);
-  document.querySelector('[data-key=bsides]').classList.toggle('off', S.bprof === 'none');
+  for (const [k, on] of [['bbw', S.bprof !== 'none'], ['bbh', S.bprof !== 'none'], ['bsegs', S.bprof === 'round' || S.bprof === 'cove'], ['bw', S.prof !== 'none'], ['bh', S.prof !== 'none'], ['segs', S.prof === 'round' || S.prof === 'cove'], ['margin', !noBase()], ['corner', S.bmode === 'free'], ['notch', !noBase()], ['hole', S.tab], ['rim', S.tab], ['tx', S.tab], ['ty', S.tab]]) document.querySelector(`[data-f=${k}]`).classList.toggle('off', !on);
+  document.querySelector('[data-key=bsides]').classList.toggle('off', S.bprof === 'none' || noBase());
+  $('fill').parentNode.classList.toggle('off', noBase()); $('s-bb').classList.toggle('off', !usesBase()); $('baseColor').classList.toggle('off', !usesBase());
+  $('baseH-r').min = noBase() ? 0 : 0.4; document.querySelector('[for=baseH]').textContent = noBase() ? 'Added to every shape' : 'Height';
+  document.querySelector('[data-f=baseH]').title = noBase() ? 'Makes all the shapes thicker, from below: a shape 1 mm high prints 3 mm thick with 2 here' : '';
+  $('baseColor').title = noBase() ? 'Ring color' : 'Base color';
 }
-for (const s of document.querySelectorAll('.seg[data-key]')) s.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; pushUndo('seg' + performance.now()); S[s.dataset.key] = b.dataset.v; syncSettings(); rebuild(); });
+for (const s of document.querySelectorAll('.seg[data-key]')) s.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; pushUndo('seg' + performance.now()); if (s.dataset.key === 'bmode') setBase(b.dataset.v); else S[s.dataset.key] = b.dataset.v; syncSettings(); rebuild(); });
 for (const k of ['fill', 'tab', 'whole']) $(k).addEventListener('change', e => { pushUndo(k); S[k] = e.target.checked; rebuild(); });
 $('printer').addEventListener('change', e => { S.printer = e.target.value; dirty = true; });
 $('tab-auto').addEventListener('click', () => { pushUndo('auto'); S.tx = S.ty = null; rebuild(); });
@@ -1841,7 +1872,7 @@ async function openProject(file) {
   if (!d || d.app !== PROJECT_APP || !d.svg) { say('That file is not an SVG Keychain Layers project.', true); return; }
   if (!loadSVG(d.svg, d.name + '.svg')) return;
   if (!Array.isArray(d.shapes) || d.shapes.length !== A.shapes.length) { say('The artwork opened, but its saved heights and groups did not match it.', true); return; }
-  refit = true; restore(JSON.stringify({ S: { corner: null, whole: false, fils: {}, ...d.S }, shapes: d.shapes, groups: d.groups, nextG: d.nextG })); undoS = []; dirty = false;
+  refit = true; restore(JSON.stringify({ S: { bmode: 'free', free: null, freeGap: 0, corner: null, whole: false, fils: {}, ...d.S }, shapes: d.shapes, groups: d.groups, nextG: d.nextG })); undoS = []; dirty = false;
   say(`Opened ${file.name}.`);
 }
 const slug = s => (s || 'keychain').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'keychain';
@@ -1913,7 +1944,9 @@ function patchHoles(w) {
   }
   return w;
 }
+const baseParts = (M, more = {}) => G.basePos.length ? [{ name: noBase() ? 'Ring' : 'Base', pos: fuse(M, [G.basePos]), ...more }] : [];
 function fuse(M, soups) {                       // union of closed solids → one clean triangle list
+  if (!soups.some(p => p.length)) throw new Error('there is nothing raised in it.');
   const parts = soups.filter(p => p.length).map(p => {
     const w = patchHoles(weld(p));
     let m; try { m = new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: new Float32Array(w.verts), triVerts: new Uint32Array(w.tris) })); }
@@ -1933,9 +1966,9 @@ function fuse(M, soups) {                       // union of closed solids → on
   return pos;
 }
 function pieceSoups(i, z0, sink) {              // one closed solid per separate part of a shape
-  const p = G.pieces[i], bv = bevOf(A.shapes[i]); if (!p || !p.pos.length) return [];
-  const out = p.shapes.map(sh => lifted(solid(sh, A.shapes[i].h, bv.prof, bv.bw, 0, bv.bh, bv.segs, sink, p.flat).pos, z0 + p.z));
-  for (const L of p.legs) for (const sh of L.shapes) out.push(lifted(solid(sh, L.h, 'none', 0, 0, 0, 1, sink).pos, z0 + L.from));
+  const p = G.pieces[i], bv = bevOf(A.shapes[i]), down = noBase() ? S.baseH : sink; if (!p || !p.pos.length) return [];
+  const out = p.shapes.map(sh => lifted(solid(sh, A.shapes[i].h, bv.prof, bv.bw, 0, bv.bh, bv.segs, p.z ? sink : down, p.flat).pos, z0 + p.z));
+  for (const L of p.legs) for (const sh of L.shapes) out.push(lifted(solid(sh, L.h, 'none', 0, 0, 0, 1, L.from ? sink : down).pos, z0 + L.from));
   for (const pos of out) pos.label = A.shapes[i].name;
   return out;
 }
@@ -1946,7 +1979,7 @@ async function buildWhole() {
 }
 async function buildParts(by) {
   const M = await manifoldReady; rebuildNow();
-  const parts = [{ name: 'base', pos: fuse(M, [G.basePos]) }], keys = by === 'color' ? colorKeys() : A.shapes.map(s => s.group), seen = new Map();
+  const parts = baseParts(M), keys = by === 'color' ? colorKeys() : A.shapes.map(s => s.group), seen = new Map();
   A.shapes.forEach((_, i) => { if (G.pieces[i] && G.pieces[i].pos.length) seen.set(keys[i], [...(seen.get(keys[i]) || []), i]); });
   for (const [k, ids] of seen) parts.push({ name: by === 'color' ? `${colorName(k)}_${k.slice(1)}` : ids.length === 1 && membersOf(k).length === 1 ? withColor(A.shapes[ids[0]].name, A.shapes[ids[0]].color) : groupLabel(k), pos: fuse(M, ids.flatMap(i => pieceSoups(i, S.baseH, 0))) });
   parts.forEach((p, i) => { p.file = `${slug(A.name)}_${String(i + 1).padStart(2, '0')}_${slug(p.name)}.stl`; });
@@ -1957,13 +1990,14 @@ async function buildParts(by) {
 async function build3MF() {
   const M = await manifoldReady; rebuildNow();
   const keys = colorKeys(), colors = [], fil = c => { c = c.toUpperCase(); let i = colors.indexOf(c); if (i < 0) i = colors.push(c) - 1; return i + 1; };
-  const parts = [{ name: 'Base', fil: fil(S.baseColor), pos: fuse(M, [G.basePos]) }], order = [], seen = new Set();
+  const parts = G.basePos.length ? baseParts(M, { fil: fil(S.baseColor) }) : [], order = [], seen = new Set();
   A.shapes.forEach((s, i) => { if (seen.has(i)) return; for (const j of s.group ? membersOf(s.group) : [i]) { seen.add(j); order.push(j); } });   // groups stay together in the list
   for (const i of order) {
     if (!G.pieces[i] || !G.pieces[i].pos.length) continue;
     const s = A.shapes[i], g = s.group && A.groups[s.group];
     parts.push({ name: g && !(S.fils[s.color] && membersOf(s.group).length === 1) ? `${groupLabel(s.group)} - ${s.name}` : withColor(s.name, s.color), fil: fil(keys[i]), pos: fuse(M, pieceSoups(i, S.baseH, 0)) });
   }
+  if (!parts.length) throw new Error('there is nothing raised in it.');
   return { parts, colors };
 }
 function to3MF({ parts, colors }, title) {
