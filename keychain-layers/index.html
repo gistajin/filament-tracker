@@ -932,7 +932,7 @@ function solid(shape, H, prof, wTop, wBot, h, segs, sink = 0, flat = 0) {     //
 const memo = {};
 const cached = (slot, key, fn) => { if (!memo[slot] || memo[slot].key !== key) memo[slot] = { key, val: fn() }; return memo[slot].val; };
 // Raised pieces stay this far from a hole through the base, so the base can keep its bevel there.
-const noBase = () => S.bmode === 'none', usesBase = () => !noBase() || S.tab;      // without a base, its color is the ring's
+const noBase = () => S.bmode === 'none', usesBase = () => !noBase() || (S.tab && !(G && !G.basePos.length));      // without a base, its color is the ring's
 const holeLedge = () => noBase() ? 0 : Math.max(S.gap, S.bprof === 'none' || S.bsides === 'bottom' ? 0 : S.bbw);
 const bevOf = s => s.bev || S;                  // a shape's own bevel, or the one on the left
 const isCut = s => s.role === 'cut' || s.role === 'hole' || (s.role === 'raise' && !(s.h > 0));
@@ -1168,7 +1168,7 @@ function buildGeometry() {
   // Pieces keep clear of the ring hole.
   let regions = vis;
   if (T.tab) {
-    const keep = disc(T.tab.x, T.tab.y, T.tab.r + Math.max(0.4, S.bbw)), kb = boundsC([keep]);
+    const keep = disc(T.tab.x, T.tab.y, T.tab.r + (none ? 0 : Math.max(0.4, S.bbw))), kb = boundsC([keep]);
     regions = vis.map((p, i) => p && p.length && bbHit(O.bbs[i], kb, 20) ? clip(p, [keep], C.ClipType.ctDifference) : p);
   }
   // A base smaller than the artwork trims the pieces at its edge, so nothing hangs in the air.
@@ -1202,7 +1202,9 @@ function buildGeometry() {
   let basePaths = T.paths;
   if (none) {                                   // only the ring, a hair into the shapes it touches so they fuse
     const mine = union(regions.filter(Boolean).flat());
-    basePaths = T.tab ? clip(grow(cutHairs(clip(T.paths, grow(mine, 0.02), C.ClipType.ctDifference)), 0.03, C.JoinType.jtMiter), T.paths, C.ClipType.ctIntersection) : [];
+    // A hole with enough of the shapes all around it needs no ring.
+    const g = S.gap / 2 + 0.02, alone = T.tab && !clip([disc(T.tab.x, T.tab.y, T.tab.r + 1.2)], [...grow(grow(mine, g), -g), disc(T.tab.x, T.tab.y, T.tab.r + 0.05 + (S.gap && g))], C.ClipType.ctDifference).some(p => areaC([p]) > 0.001);
+    basePaths = T.tab && !alone ? clip(grow(cutHairs(clip(T.paths, [...grow(mine, 0.02), ...holeC], C.ClipType.ctDifference)), 0.03, C.JoinType.jtMiter), T.paths, C.ClipType.ctIntersection) : [];
   }
   basePaths = clip(basePaths, holeC, C.ClipType.ctDifference);
   const baseShapes = treeToShapes(union(basePaths, true)).filter(t => areaC([toC(t.outer)]) > 0.05).map(dropCrumbs).map(orientShape).filter(Boolean);
