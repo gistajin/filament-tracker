@@ -359,6 +359,16 @@ function boundsC(paths) {
   return { x0, y0, x1, y1 };
 }
 const bbHit = (a, b, m) => a.x0 - m <= b.x1 && a.x1 + m >= b.x0 && a.y0 - m <= b.y1 && a.y1 + m >= b.y0;
+// The same for a hair's width: every corner moves straight out by d. Clipper's own offset leaves stray points on
+// inward curves when d is smaller than their sides, and those show up as kinks in the bevel.
+function nudge(paths, d) {
+  const near = 0.003 * CS;
+  return union(paths.map(path => {
+    const p = path.filter((a, i) => { const b = path[(i + path.length - 1) % path.length]; return Math.hypot(a.X - b.X, a.Y - b.Y) > near; }), n = p.length; if (n < 3) return path;
+    const N = p.map((a, i) => { const b = p[(i + 1) % n], x = b.X - a.X, y = b.Y - a.Y, l = Math.hypot(x, y) || 1; return [y / l, -x / l]; });
+    return p.map((a, i) => { const u = N[(i + n - 1) % n], v = N[i], k = d * CS / Math.max(0.5, 1 + u[0] * v[0] + u[1] * v[1]); return { X: Math.round(a.X + (u[0] + v[0]) * k), Y: Math.round(a.Y + (u[1] + v[1]) * k) }; });
+  }));
+}
 const disc = (cx, cy, r, n = 96) => { const p = []; for (let i = 0; i < n; i++) p.push([cx + r * Math.cos(i / n * TAU), cy + r * Math.sin(i / n * TAU)]); return toC(p); };
 
 // Douglas–Peucker for closed rings
@@ -1001,7 +1011,7 @@ function visibleRegions(O, on) {               // what is left of each shape aft
       // Without a gap, neighbours overlap by a hair so they fuse instead of sharing an exact wall.
       const over = [], near = []; let touch = !S.gap;
       for (let j = i + 1; j < n; j++) if (cutter[j] && !on[j].has(i) && bbHit(O.bbs[i], O.bbs[j], Math.max(widest, holeLedge()) * CS + 20)) { over.push(...cutBy(i, j)); near.push(j); if (!plain(j) && !gapOf(s, A.shapes[j])) touch = true; }
-      let p = touch ? grow(O.paths[i], 0.01, C.JoinType.jtMiter) : O.paths[i];
+      let p = touch ? nudge(O.paths[i], 0.01) : O.paths[i];
       p = over.length ? clip(p, over, C.ClipType.ctDifference) : union(p);
       nears[i] = near; return p;
     });
@@ -1097,7 +1107,8 @@ function baseOutline(O) {                      // without the tab
     b = union(b);
     if (S.fill) b = union(b.filter(p => C.Clipper.Orientation(p)));
     if (S.margin < 0) {                         // smaller than the artwork, but never nothing at all
-      const inset = m => grow(b, m, C.JoinType.jtMiter, MITER), some = q => areaC(q) > 20; let q = inset(S.margin);
+      // Bumps of a thousandth of a mm would grow into visible steps where a straight side meets a curve.
+      const even = q => q.map(p => toC(simplifyRing(fromC(p), 0.004))), from = even(b), inset = m => even(grow(from, m, C.JoinType.jtMiter, MITER)), some = q => areaC(q) > 20; let q = inset(S.margin);
       if (!some(q)) { let lo = S.margin, hi = 0; for (let i = 0; i < 12; i++) { const m = (lo + hi) / 2; if (some(inset(m))) hi = m; else lo = m; } least = hi; q = inset(hi); }
       if (q.length) b = q;
     }
