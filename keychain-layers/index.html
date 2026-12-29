@@ -642,6 +642,14 @@ function matchPoints(rings, insets) {
     return out;
   }));
 }
+// Does the straight way from a point of the outline to another place cross the outline?
+function leaves(rings, p, q) {
+  const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  return rings.some(r => r.some((a, i) => {
+    const b = r[(i + 1) % r.length]; if ((a[0] === p[0] && a[1] === p[1]) || (b[0] === p[0] && b[1] === p[1])) return false;
+    return side(p, q, a) * side(p, q, b) < 0 && side(a, b, p) * side(a, b, q) < 0;
+  }));
+}
 function insetRings(rings, inset) {          // null when the inset closes up or splits the shape
   const out = grow(rings.map(toC), -inset, C.JoinType.jtMiter, MITER);
   const paths = out.map(p => { const pts = fromC(p); return { pts, hole: signedArea(pts) < 0, bb: ringBB(pts) }; });
@@ -685,13 +693,17 @@ function insetRings(rings, inset) {          // null when the inset closes up or
         if ((r[j][0] - r[i][0]) * (q[0] - p[0]) + (r[j][1] - r[i][1]) * (q[1] - p[1]) < -1e-9) { corner[i] = corner[j] = null; again = true; }
       }
     }
+    // A point in a part too thin for the bevel can find its nearest place across an opening. It has no place of its
+    // own: it waits at the point before it, or the slope would lie over whatever fills that opening.
+    const pts = r.map((_, i) => at(i)), lost = pts.map((q, i) => !corner[i] && q[2] > (1.2 * inset) ** 2 && leaves(rings, r[i], q));
+    const s0 = Math.max(0, lost.indexOf(false)), on = pts[s0][3];
+    for (let k = 1; k < pts.length; k++) { const i = (s0 + k) % pts.length; if (lost[i]) pts[i] = pts[(i + pts.length - 1) % pts.length]; }
     // Points have to follow each other along the outline: one that slipped back, even a hair, waits at the last one.
-    const pts = r.map((_, i) => at(i)), on = pts[0][3];
     if (pts.every(p => p[3] === on)) {
-      const n = on.pts.length; let u = 0, last = pts[0];
-      for (let i = 1; i < pts.length; i++) {
-        let d = (pts[i][4] - last[4]) % n; if (d > n / 2) d -= n; else if (d < -n / 2) d += n;
-        if (d < 0) pts[i] = last; else if (u + d > n) pts[i] = last = pts[0]; else { u += d; last = pts[i]; }
+      const n = on.pts.length; let u = 0, last = pts[s0];
+      for (let k = 1; k < pts.length; k++) {
+        const i = (s0 + k) % pts.length; let d = (pts[i][4] - last[4]) % n; if (d > n / 2) d -= n; else if (d < -n / 2) d += n;
+        if (d < 0) pts[i] = last; else if (u + d > n) pts[i] = last = pts[s0]; else { u += d; last = pts[i]; }
       }
     }
     res.push(pts.map(p => [p[0], p[1]]));
@@ -777,6 +789,33 @@ function sewLayers(P, layers) {
   for (let l = lo; l > 0; l--) if (!sew(l, l - 1, true)) return null;
   return { tris, bottom: at[0], top: at[layers.length - 1] };
 }
+// A curved part too thin for the bevel has its whole wall leaning to one point, which can reach out over its own
+// outline. Such a tail stays flat at the height where the bevel starts. → the sides that need no wall any more
+function flatTails(W, T, same, push, down) {
+  const n = W.length, done = [], area = (a, b, c) => ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2;
+  const s0 = T.findIndex((p, i) => !same(p, T[(i + n - 1) % n])); if (s0 < 0) return done;
+  for (let i = 0; i < n;) {
+    let m = 1; while (i + m < n && same(T[(s0 + i + m) % n], T[(s0 + i) % n])) m++;
+    const tip = T[(s0 + i) % n], q = Array.from({ length: m }, (_, k) => W[(s0 + i + k) % n]), over = [0];
+    for (let k = 0; k + 1 < m; k++) over.push(over[k] + Math.max(0, -area(q[k], q[k + 1], tip)));
+    if (m > 3 && over[m - 1] > 0.002) {
+      const tries = [];
+      for (let a = 0; a < m; a++) for (let b = a + 3; b < m; b++) { const c = over[a] + over[m - 1] - over[b] + Math.max(0, -area(q[a], q[b], tip)); if (c < over[m - 1] * 0.7) tries.push([c, a, b]); }
+      tries.sort((x, y) => (Math.abs(x[0] - y[0]) > 1e-4 ? x[0] - y[0] : (x[2] - x[1]) - (y[2] - y[1])));
+      for (const [, a, b] of tries.slice(0, 60)) {
+        const c = q.slice(a, b + 1), A = signedArea(c); if (A <= 0 || c.some((p, k) => k && same(p, c[k - 1]))) continue;
+        const f = THREE.ShapeUtils.triangulateShape(c.map(p => new THREE.Vector2(p[0], p[1])), []);
+        if (f.length !== c.length - 2 || Math.abs(f.reduce((t, [x, y, z]) => t + Math.abs(area(c[x], c[y], c[z])), 0) - A) > 1e-6) continue;
+        const put = (x, y, z) => (down ? push(x, z, y) : push(x, y, z));
+        for (const [x, y, z] of f) if (area(c[x], c[y], c[z]) > 0) put(c[x], c[y], c[z]); else put(c[x], c[z], c[y]);
+        put(q[a], q[b], tip); for (let k = a; k < b; k++) done.push((s0 + i + k) % n);
+        break;
+      }
+    }
+    i += m;
+  }
+  return done;
+}
 function extrudeShape(shape, layers, bridge) {       // → { pos, ok }
   const pos = [], sewn = bridge ? sewLayers([shape.outer, ...shape.holes], layers) : null; let rings = [shape.outer, ...shape.holes];
   if (bridge && !sewn) return { pos, ok: false };
@@ -793,7 +832,8 @@ function extrudeShape(shape, layers, bridge) {       // → { pos, ok }
   if (sewn) for (const [a, za, b, zb, c, zc] of sewn.tris) push(nudge(a, za), nudge(b, zb), nudge(c, zc));
   else for (const RL of ringLayers) for (let l = 0; l < RL.length - 1; l++) {
     const P = RL[l], Q = RL[l + 1], n = P.length;
-    for (let i = 0; i < n; i++) { const j = (i + 1) % n; push(P[i], P[j], Q[j]); push(P[i], Q[j], Q[i]); }
+    const skip = new Set([...flatTails(P, Q, same, push, false), ...flatTails(Q, P, same, push, true)]);
+    for (let i = 0; i < n; i++) if (!skip.has(i)) { const j = (i + 1) % n; push(P[i], P[j], Q[j]); push(P[i], Q[j], Q[i]); }
   }
   const cap = (pts, up) => {
     const all = pts.flat(1), outerA = signedArea(pts[0]);
