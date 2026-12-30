@@ -6,6 +6,7 @@ let activeUser = null;
 let currentView = 'mine';
 let currentDisplay = 'table';
 let allFilaments = [];
+let filamentsReady = false;
 let appSettings = {};
 let editingId = null;
 let toastTimer = null;
@@ -83,6 +84,8 @@ function buildUserButtons() {
 
 async function selectUser(user) {
   activeUser = user;
+  filamentsReady = false;
+  try { localStorage.setItem('lastUser', user.name); } catch (e) {}
   document.getElementById('user-select-screen').classList.add('hidden');
   document.getElementById('app-screen').classList.remove('hidden');
   const initials = user.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
@@ -91,11 +94,14 @@ async function selectUser(user) {
       <span style="width:18px;height:18px;border-radius:50%;background:${user.color};display:inline-flex;align-items:center;justify-content:center;font-size:9px;font-weight:600;color:white">${initials}</span>
       ${user.name}
     </span>`;
-  await loadData();
+  const loaded = await loadData();
+  if (activeUser !== user) return;
+  filamentsReady = loaded;
+  if (currentView === 'scan' || (loaded && location.hash === '#scan')) switchView('scan');
 }
 
 function switchUser() {
-  activeUser = null; allFilaments = [];
+  activeUser = null; allFilaments = []; filamentsReady = false;
   document.getElementById('app-screen').classList.add('hidden');
   document.getElementById('user-select-screen').classList.remove('hidden');
   document.getElementById('search').value = '';
@@ -245,9 +251,11 @@ async function loadData() {
       Sheets.readSettings()
     ]);
     renderAll();
+    return true;
   } catch (e) {
     showToast('Error loading data: ' + e.message, 'error');
     setTableLoading(false);
+    return false;
   }
 }
 
@@ -262,6 +270,7 @@ window.addEventListener('message', e => {
 });
 
 function switchView(view) {
+  if (currentView === 'scan') closeScanView();
   currentView = view;
   document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   const addBtn = document.getElementById('add-btn');
@@ -276,14 +285,16 @@ function switchView(view) {
   const isPapel = view === 'papel';
   const isLayers = view === 'layers';
   const isTool = isPapel || isLayers;
+  const isScan = view === 'scan';
   // The keychain tools are full pages of their own: they get the whole width and none of the toolbar.
   document.getElementById('papel-view').classList.toggle('hidden', !isPapel);
   document.getElementById('layers-view').classList.toggle('hidden', !isLayers);
-  document.getElementById('main-toolbar').classList.toggle('hidden', isTool);
+  document.getElementById('scan-view').classList.toggle('hidden', !isScan);
+  document.getElementById('main-toolbar').classList.toggle('hidden', isTool || isScan);
   document.querySelector('main').classList.toggle('main-tool', isTool);
-  if (isTool) {
-    const frame = document.getElementById(isPapel ? 'papel-frame' : 'layers-frame');
-    if (!frame.getAttribute('src')) frame.setAttribute('src', isPapel ? 'papel-picado/index.html?v=2026-11-08b' : 'keychain-layers/index.html?v=2026-12-29a');
+  if (isTool || isScan) {
+    const frame = isTool ? document.getElementById(isPapel ? 'papel-frame' : 'layers-frame') : null;
+    if (frame && !frame.getAttribute('src')) frame.setAttribute('src', isPapel ? 'papel-picado/index.html?v=2026-11-08b' : 'keychain-layers/index.html?v=2026-12-29a');
     document.querySelector('.display-toggle').style.display = 'none';
     document.getElementById('stats-row').classList.add('hidden');
     document.getElementById('table-view').classList.add('hidden');
@@ -291,9 +302,11 @@ function switchView(view) {
     document.getElementById('fair-view').classList.add('hidden');
     document.getElementById('events-view').classList.add('hidden');
     document.getElementById('estimator-view').classList.add('hidden');
+    if (isScan) openScanView();
     return;
   }
   addBtn.style.display = (view === 'mine') ? '' : 'none';
+  document.getElementById('scan-btn').classList.toggle('hidden', view !== 'mine');
   addFairBtn.classList.toggle('hidden', !isFair);
   eventSelect.classList.toggle('hidden', !isEvents);
   newEventBtn.classList.toggle('hidden', !isEvents);
@@ -411,7 +424,7 @@ function renderTable() {
       <td><span style="font-weight:500;font-size:12px">${esc(f.brand)}</span><br><span class="type-badge">${esc(f.type)}</span></td>
       <td><span class="color-dot" style="background:${f.color || '#ccc'}"></span></td>
       <td>${esc(f.colorname)}</td>
-      <td style="font-weight:500">${qty !== null ? qty + ' spool' + (qty !== 1 ? 's' : '') : '—'}</td>
+      <td style="font-weight:500">${qty !== null ? qty + ' spool' + (qty !== 1 ? 's' : '') : '—'}${parseInt(f.refills) ? `<br><span class="type-badge">${parseInt(f.refills)} refill${parseInt(f.refills) !== 1 ? 's' : ''}</span>` : ''}</td>
       <td>${f.weight !== '' ? f.weight + 'g' : '—'}${pct !== null ? `<span class="weight-bar"><span class="weight-fill" style="width:${Math.min(pct,100)}%"></span></span>` : ''}</td>
       <td style="color:#6b6b6b">${nzbd || '—'}</td>
       <td>${esc(f.location || '—')}</td>
@@ -2297,6 +2310,7 @@ function openEdit(id) {
   document.getElementById('f-colorname').value = f.colorname || '';
   document.getElementById('f-color').value = f.color || '#cc0000';
   document.getElementById('f-qty').value = f.qty || '';
+  document.getElementById('f-refills').value = f.refills || '';
   document.getElementById('f-weight').value = f.weight || '';
   document.getElementById('f-fullweight').value = f.fullweight || '';
   document.getElementById('f-nozzle').value = f.nozzle || '';
@@ -2315,7 +2329,7 @@ function closeModal() { document.getElementById('modal-overlay').classList.add('
 function handleOverlayClick(e) { if (e.target === document.getElementById('modal-overlay')) closeModal(); }
 
 function clearForm() {
-  ['brand','colorname','qty','weight','fullweight','nozzle','bed','speed','location','date','cost','trans','notes'].forEach(k => {
+  ['brand','colorname','qty','refills','weight','fullweight','nozzle','bed','speed','location','date','cost','trans','notes'].forEach(k => {
     document.getElementById('f-' + k).value = '';
   });
   pruneTypeOptions();
@@ -2330,12 +2344,19 @@ function clearForm() {
 async function saveSpool() {
   const brand = document.getElementById('f-brand').value.trim();
   if (!brand) { const err = document.getElementById('form-error'); err.textContent = 'Brand is required.'; err.classList.remove('hidden'); return; }
+  if ((parseInt(document.getElementById('f-refills').value) || 0) > (parseInt(document.getElementById('f-qty').value) || 0)) {
+    const err = document.getElementById('form-error');
+    err.textContent = "Refills are part of the quantity, so they can't be more than it.";
+    err.classList.remove('hidden');
+    return;
+  }
   const filament = {
     id: editingId || generateId(), brand,
     type: document.getElementById('f-type').value,
     colorname: document.getElementById('f-colorname').value.trim(),
     color: document.getElementById('f-color').value,
     qty: document.getElementById('f-qty').value,
+    refills: document.getElementById('f-refills').value,
     weight: document.getElementById('f-weight').value,
     fullweight: document.getElementById('f-fullweight').value || '1000',
     nozzle: document.getElementById('f-nozzle').value,
@@ -2360,6 +2381,7 @@ async function saveSpool() {
       await Sheets.append(activeUser.sheet, filament);
       allFilaments.push({ ...filament, _owner: activeUser.name, _sheet: activeUser.sheet });
       showToast('Spool added!', 'success');
+      scanFilamentAdded(filament.id);
     }
     closeModal(); renderAll();
   } catch (e) {
