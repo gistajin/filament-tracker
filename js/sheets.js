@@ -24,7 +24,7 @@ const Sheets = {
     return (Array.isArray(rows) ? rows : []).map(r => ({
       id: String(r.id || ''), brand: String(r.brand || ''), type: String(r.type || ''),
       colorname: String(r.colorname || ''), color: String(r.color || ''),
-      qty: String(r.qty || ''), weight: String(r.weight || ''), fullweight: String(r.fullweight || ''),
+      qty: String(r.qty || ''), refills: String(r.refills || ''), weight: String(r.weight || ''), fullweight: String(r.fullweight || ''),
       nozzle: String(r.nozzle || ''), bed: String(r.bed || ''), speed: String(r.speed || ''),
       location: String(r.location || ''), date: String(r.date || ''), cost: String(r.cost || ''),
       trans: String(r.trans || ''), notes: String(r.notes || '')
@@ -60,6 +60,33 @@ const Sheets = {
 
   async ensureHeaders(sheetName) {
     return this._call({ action: 'ensureHeaders', tab: sheetName, data: '{}' });
+  },
+
+  // ---- Barcode scanning ----
+
+  async scanEnsure(sheetName) {
+    return this._call({ action: 'scanEnsure', tab: sheetName });
+  },
+
+  async barcodesRead() {
+    const rows = await this._call({ action: 'barcodesRead' });
+    return (Array.isArray(rows) ? rows : []).map(r => ({
+      barcode: String(r.barcode || ''), tab: String(r.tab || ''), id: String(r.id || ''),
+      kind: r.kind === 'refill' ? 'refill' : 'spool',
+      brand: String(r.brand || ''), type: String(r.type || ''), colorname: String(r.colorname || '')
+    })).filter(r => r.barcode);
+  },
+
+  async barcodeLink(sheetName, link) {
+    return this._call({ action: 'barcodeLink', tab: sheetName, data: JSON.stringify(link) });
+  },
+
+  async filamentStock(sheetName, change) {
+    return this._call({ action: 'filamentStock', tab: sheetName, data: JSON.stringify(change) });
+  },
+
+  async filamentCounts(sheetName, items) {
+    return this._call({ action: 'filamentCounts', tab: sheetName, data: JSON.stringify({ items }) });
   },
 
   // ---- Fair items ----
