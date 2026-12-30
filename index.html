@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>3D YEEHAW HQ</title>
-  <link rel="stylesheet" href="css/style.css?v=2026-12-28a">
+  <link rel="stylesheet" href="css/style.css?v=2026-12-30a">
   <script>
     (function() {
       try {
@@ -38,6 +38,7 @@
     </div>
     <div class="header-center">
       <button class="view-btn active" data-view="mine" onclick="switchView('mine')">My spools</button>
+      <button class="view-btn" data-view="scan" onclick="switchView('scan')">Scan</button>
       <button class="view-btn" data-view="all" onclick="switchView('all')">All spools</button>
       <button class="view-btn" data-view="fair" onclick="switchView('fair')">Models</button>
       <button class="view-btn" data-view="events" onclick="switchView('events')">Events</button>
@@ -82,8 +83,69 @@
       <button class="btn-ghost hidden" id="rename-event-btn" onclick="openRenameEventModal()">Edit</button>
       <button class="btn-ghost hidden" id="delete-event-btn" onclick="deleteCurrentEvent()">Delete</button>
       <button class="btn-primary hidden" id="new-event-btn" onclick="openNewEventModal()">+ New event</button>
+      <button class="btn-primary" id="scan-btn" onclick="switchView('scan')">Scan boxes</button>
       <button class="btn-primary" id="add-btn" onclick="openModal()">+ Add spool</button>
       <button class="btn-primary hidden" id="add-fair-btn" onclick="openFairModal()">+ Add model</button>
+    </div>
+
+    <div id="scan-view" class="hidden">
+      <div class="scan-top">
+        <button class="btn-ghost" onclick="switchView('mine')">&larr; My spools</button>
+      </div>
+      <div class="scan-modes">
+        <button class="scan-mode active" data-mode="take" onclick="setScanMode('take')">Take out</button>
+        <button class="scan-mode" data-mode="add" onclick="setScanMode('add')">Add</button>
+        <button class="scan-mode" data-mode="count" onclick="setScanMode('count')">Count all</button>
+      </div>
+      <p id="scan-mode-hint" class="scan-note"></p>
+      <div id="scan-status" class="scan-status hidden" role="status"></div>
+      <div id="scan-camera" class="scan-camera hidden">
+        <video id="scan-video" playsinline muted></video>
+        <div class="scan-frame"></div>
+        <button id="scan-torch" class="scan-torch hidden" onclick="toggleScanTorch()">Light</button>
+      </div>
+
+      <div id="scan-teach" class="scan-card hidden">
+        <h2>Which filament is this?</h2>
+        <p class="scan-note">Barcode <b id="scan-teach-code"></b>. You only do this once per barcode.</p>
+        <div class="scan-modes">
+          <button type="button" class="scan-mode scan-kind" data-kind="spool" onclick="setScanTeachKind('spool')">With spool</button>
+          <button type="button" class="scan-mode scan-kind" data-kind="refill" onclick="setScanTeachKind('refill')">Refill</button>
+        </div>
+        <input type="text" id="scan-teach-search" class="scan-input" placeholder="Search, e.g. matte orange" autocomplete="off" oninput="renderScanTeach()">
+        <div id="scan-teach-list" class="scan-pick-list"></div>
+        <div id="scan-teach-error" class="form-error hidden"></div>
+        <div class="scan-actions">
+          <button type="button" class="btn-ghost" onclick="closeScanTeach()">Skip</button>
+          <button type="button" class="btn-ghost" onclick="openModal()">+ New filament</button>
+          <button type="button" class="btn-primary" id="scan-teach-save" onclick="saveScanTeach()">Save</button>
+        </div>
+      </div>
+
+      <form class="scan-typed" onsubmit="event.preventDefault(); submitTypedBarcode()">
+        <input type="text" id="scan-typed" class="scan-input" placeholder="Or type the barcode number" autocomplete="off" autocapitalize="characters">
+        <button class="btn-ghost">Enter</button>
+      </form>
+
+      <div id="scan-recent" class="scan-card hidden">
+        <h2>Just scanned</h2>
+        <div id="scan-recent-list"></div>
+      </div>
+
+      <div id="scan-count" class="scan-card hidden">
+        <h2 id="scan-count-title"></h2>
+        <div id="scan-count-list"></div>
+        <div id="scan-count-footer" class="hidden">
+          <div id="scan-count-missing">
+            <label class="fair-qty-toggle-label"><input type="checkbox" id="scan-count-zero"> <span id="scan-count-zero-label"></span></label>
+            <details><summary class="scan-note">Show which ones</summary><div id="scan-count-missing-list" class="scan-missing"></div></details>
+          </div>
+          <div class="scan-actions">
+            <button type="button" class="btn-ghost" id="scan-count-discard" onclick="discardScanCount()">Start over</button>
+            <button type="button" class="btn-primary" id="scan-count-save" onclick="saveScanCount()">Save count</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="stats-row" id="stats-row"></div>
@@ -238,6 +300,7 @@
         <div class="form-row"><label>Color name</label><input id="f-colorname" placeholder="e.g. Jade White"></div>
         <div class="form-row"><label>Color</label><input type="color" id="f-color" value="#cc0000"></div>
         <div class="form-row"><label>Quantity</label><input type="number" id="f-qty" placeholder="1" min="0"></div>
+        <div class="form-row"><label>Of those, refills</label><input type="number" id="f-refills" placeholder="0" min="0"></div>
         <div class="form-row"><label>Weight remaining (g)</label><input type="number" id="f-weight" placeholder="1000" min="0"></div>
         <div class="form-row"><label>Full spool weight (g)</label><input type="number" id="f-fullweight" placeholder="1000" min="1"></div>
         <div class="form-row"><label>Nozzle temp (°C)</label><input type="number" id="f-nozzle" placeholder="215"></div>
@@ -453,7 +516,8 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.2/Sortable.min.js"></script>
 <script src="js/config.js?v=2026-11-08b"></script>
-<script src="js/sheets.js?v=2026-11-08b"></script>
-<script src="js/app.js?v=2026-12-29a"></script>
+<script src="js/sheets.js?v=2026-12-30a"></script>
+<script src="js/app.js?v=2026-12-30a"></script>
+<script src="js/scan.js?v=2026-12-30a"></script>
 </body>
 </html>
