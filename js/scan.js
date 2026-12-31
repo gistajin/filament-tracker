@@ -23,6 +23,7 @@ const scan = {
   candidate: null,   // must be read twice in a row to count
   otherSince: 0,
   teach: null,       // { code, id, kind }
+  pendingAdds: {},   // barcode -> filament being added from the other person's list
   entries: [],       // recent take/add scans, newest first
   queue: Promise.resolve(),
   count: {},         // filament id -> { spool, refill }
@@ -60,6 +61,15 @@ function scanErrorText(e) {
     : e.message;
 }
 
+// What the other person's filament is called now, or what it was when they linked the barcode.
+function scanLinkSource(l) { return allFilaments.find(f => f._sheet === l.tab && f.id === l.id) || l; }
+
+// Filaments in this list with the same brand, type and color.
+function scanSameFilament(src) {
+  const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  return scanMine().filter(f => same(f.brand, src.brand) && same(f.type, src.type) && same(f.colorname, src.colorname));
+}
+
 // Finds the filament for a barcode. A barcode the other person taught also works
 // when this list has exactly one filament with the same brand, type and color.
 function resolveBarcode(code) {
@@ -70,11 +80,21 @@ function resolveBarcode(code) {
     const f = scanFilament(mine.id);
     if (f) return { f, kind: mine.kind };
   }
-  const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
   for (const l of links) {
     if (l.tab === activeUser.sheet) continue;
-    const hits = scanMine().filter(f => same(f.brand, l.brand) && same(f.type, l.type) && same(f.colorname, l.colorname));
+    const hits = scanSameFilament(scanLinkSource(l));
     if (hits.length === 1) return { f: hits[0], kind: l.kind };
+  }
+  return null;
+}
+
+// A box the other person already scanned, when this list doesn't have that filament yet.
+function scanSuggestion(code) {
+  const key = normBarcode(code);
+  for (const l of scan.links) {
+    if (l.tab === activeUser.sheet || normBarcode(l.barcode) !== key) continue;
+    const src = scanLinkSource(l);
+    if (!scanSameFilament(src).length) return { src, kind: l.kind };
   }
   return null;
 }
@@ -374,7 +394,7 @@ async function relinkScanEntry(key) {
 // ---- Linking a barcode ----
 
 function openScanTeach(code, id, kind) {
-  scan.teach = { code, id: id || '', kind: kind || '' };
+  scan.teach = { code, id: id || '', kind: kind || '', suggest: id ? null : scanSuggestion(code) };
   document.getElementById('scan-teach-search').value = '';
   document.getElementById('scan-teach-error').classList.add('hidden');
   renderScan();
@@ -398,6 +418,7 @@ function setScanTeachFilament(id) {
   if (!scan.teach || scan.teach.saving) return;
   scan.teach.id = id;
   scan.teach.alreadyAdded = false;
+  scan.teach.justLink = false;
   document.getElementById('scan-teach-search').value = '';
   showScanTeachError('');
   renderScanTeach();
@@ -414,6 +435,49 @@ function openScanNewFilament() {
   if (!scan.teach || scan.teach.saving) return;
   showScanTeachError(scan.teach.kind ? '' : 'First choose "With spool" or "Refill" above.');
   if (scan.teach.kind) openModal();
+}
+
+// Adds the filament the other person has for this barcode to this list, then links the barcode.
+// Only the product details are copied, not their stock, cost, location or notes.
+async function addScanSuggestion() {
+  const t = scan.teach;
+  if (!t || t.saving || !t.suggest || t.id) return;
+  const { sheet: tab, name: owner } = activeUser;
+  // Remembered per barcode, so trying again after an error or Skip can't add it twice.
+  const pendingKey = tab + ':' + normBarcode(t.code);
+  t.newFilament = scan.pendingAdds[pendingKey];
+  const retry = !!t.newFilament;
+  if (!retry) {
+    t.newFilament = scan.pendingAdds[pendingKey] = { id: generateId() };
+    ['brand', 'type', 'colorname', 'color', 'fullweight', 'nozzle', 'bed', 'speed', 'trans'].forEach(k => {
+      t.newFilament[k] = String(t.suggest.src[k] || '');
+    });
+    if (!t.newFilament.color) t.newFilament.color = '#cccccc';
+    if (!t.newFilament.fullweight) t.newFilament.fullweight = '1000';
+  }
+  const filament = t.newFilament;
+  t.saving = true;
+  showScanTeachError('');
+  renderScanTeach();
+  try {
+    // An earlier try may have reached the sheet even though the answer got lost.
+    const there = retry && (await Sheets.read(tab)).some(f => f.id === filament.id);
+    if (!there) await Sheets.append(tab, filament);
+    delete scan.pendingAdds[pendingKey];
+    if (!activeUser || activeUser.sheet !== tab) return;
+    allFilaments.push({ qty: '', refills: '', weight: '', location: '', date: '', cost: '', notes: '', ...filament, _owner: owner, _sheet: tab });
+    if (scan.teach !== t) return;
+    t.saving = false;
+    t.id = filament.id;
+    t.kind = t.suggest.kind;
+    t.justLink = scan.mode === 'take';  // a filament that starts at 0 has nothing to take out
+    await saveScanTeach();
+  } catch (e) {
+    t.saving = false;
+    if (scan.teach !== t) return;
+    renderScanTeach();
+    showScanTeachError("It isn't added yet. Tap the button to try again. " + scanErrorText(e));
+  }
 }
 
 // Called after a new filament is saved from the add window. Links the barcode right away.
@@ -442,7 +506,8 @@ async function saveScanTeach() {
     scan.links = scan.links.filter(l => !(l.tab === tab && normBarcode(l.barcode) === normBarcode(t.code)));
     scan.links.push({ barcode: t.code, tab, id: t.id, kind: t.kind, brand: f.brand, type: f.type, colorname: f.colorname });
     closeScanTeach();
-    if (t.alreadyAdded) showToast(`Barcode saved. ${scanStockText(f)}.`, 'success');
+    if (t.justLink) showToast('Added to your list with 0 in stock.', 'success');
+    else if (t.alreadyAdded) showToast(`Barcode saved. ${scanStockText(f)}.`, 'success');
     else applyScan(t.code, f, t.kind);
   } catch (e) {
     t.saving = false;
@@ -457,6 +522,18 @@ function renderScanTeach() {
   document.getElementById('scan-teach').classList.toggle('hidden', !t);
   if (!t) return;
   document.getElementById('scan-teach-code').textContent = t.code;
+  const s = t.id ? null : t.suggest;
+  document.getElementById('scan-suggest').classList.toggle('hidden', !s);
+  if (s) {
+    document.getElementById('scan-suggest-item').innerHTML = `
+      <span class="color-dot" style="background:${escAttr(s.src.color || '#ccc')}"></span>
+      <span class="scan-row-main"><b>${esc(s.src.colorname || '(no color name)')}</b><small>${esc(s.src.brand)} · ${esc(s.src.type)}</small></span>
+      <small>${s.kind === 'refill' ? 'Refill' : 'With spool'}</small>`;
+    const add = document.getElementById('scan-suggest-add');
+    add.disabled = !!t.saving;
+    add.textContent = t.saving ? 'Adding...'
+      : { take: 'Add to my list', add: 'Add to my list with 1 box', count: 'Add to my list and count it' }[scan.mode];
+  }
   document.querySelectorAll('.scan-kind').forEach(b => b.classList.toggle('active', b.dataset.kind === t.kind));
   const words = document.getElementById('scan-teach-search').value.toLowerCase().split(/\s+/).filter(Boolean);
   const rows = scanMine().filter(f => {
@@ -478,7 +555,7 @@ function renderScanTeach() {
   const btn = document.getElementById('scan-teach-save');
   btn.disabled = !!t.saving;
   btn.textContent = t.saving ? 'Saving...'
-    : { take: 'Save and take one out', add: t.alreadyAdded ? 'Save' : 'Save and add one', count: 'Save and count it' }[scan.mode];
+    : { take: t.justLink ? 'Save' : 'Save and take one out', add: t.alreadyAdded ? 'Save' : 'Save and add one', count: 'Save and count it' }[scan.mode];
 }
 
 // ---- Counting everything ----
