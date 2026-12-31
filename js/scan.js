@@ -387,23 +387,50 @@ function closeScanTeach() {
   renderScan();
 }
 
-function setScanTeachKind(kind) { if (scan.teach) { scan.teach.kind = kind; renderScanTeach(); } }
-function setScanTeachFilament(id) { if (scan.teach) { scan.teach.id = id; renderScanTeach(); } }
+function setScanTeachKind(kind) {
+  if (!scan.teach || scan.teach.saving) return;
+  scan.teach.kind = kind;
+  showScanTeachError('');
+  renderScanTeach();
+}
 
-// Called after a new filament is saved from the add window.
+function setScanTeachFilament(id) {
+  if (!scan.teach || scan.teach.saving) return;
+  scan.teach.id = id;
+  scan.teach.alreadyAdded = false;
+  document.getElementById('scan-teach-search').value = '';
+  showScanTeachError('');
+  renderScanTeach();
+}
+
+function showScanTeachError(text) {
+  const err = document.getElementById('scan-teach-error');
+  err.textContent = text || '';
+  err.classList.toggle('hidden', !text);
+}
+
+// Spool or refill is asked first, so the barcode can be linked as soon as the new filament is saved.
+function openScanNewFilament() {
+  if (!scan.teach || scan.teach.saving) return;
+  showScanTeachError(scan.teach.kind ? '' : 'First choose "With spool" or "Refill" above.');
+  if (scan.teach.kind) openModal();
+}
+
+// Called after a new filament is saved from the add window. Links the barcode right away.
 function scanFilamentAdded(id) {
   if (currentView !== 'scan') return;
-  if (scan.teach) scan.teach.id = id;
-  renderScan();
+  if (!scan.teach) { renderScan(); return; }
+  scan.teach.id = id;
+  // A quantity typed in the add window already includes the box being scanned.
+  scan.teach.alreadyAdded = scan.mode === 'add' && scanQty(scanFilament(id)) > 0;
+  saveScanTeach();
 }
 
 async function saveScanTeach() {
   const t = scan.teach;
   if (!t || t.saving) return;
-  const err = document.getElementById('scan-teach-error');
-  const problem = !t.id ? 'Pick which filament this is.' : !t.kind ? 'Choose spool or refill.' : '';
-  err.textContent = problem;
-  err.classList.toggle('hidden', !problem);
+  const problem = !t.id ? 'Pick which filament this is.' : !t.kind ? 'Choose "With spool" or "Refill" above.' : '';
+  showScanTeachError(problem);
   if (problem) return;
   const tab = activeUser.sheet;
   t.saving = true;
@@ -415,13 +442,13 @@ async function saveScanTeach() {
     scan.links = scan.links.filter(l => !(l.tab === tab && normBarcode(l.barcode) === normBarcode(t.code)));
     scan.links.push({ barcode: t.code, tab, id: t.id, kind: t.kind, brand: f.brand, type: f.type, colorname: f.colorname });
     closeScanTeach();
-    applyScan(t.code, f, t.kind);
+    if (t.alreadyAdded) showToast(`Barcode saved. ${scanStockText(f)}.`, 'success');
+    else applyScan(t.code, f, t.kind);
   } catch (e) {
     t.saving = false;
     if (scan.teach !== t) return;
     renderScanTeach();
-    err.textContent = "Couldn't save: " + scanErrorText(e);
-    err.classList.remove('hidden');
+    showScanTeachError("The barcode isn't saved yet. Tap Save to try again. " + scanErrorText(e));
   }
 }
 
@@ -437,19 +464,21 @@ function renderScanTeach() {
     return words.every(w => text.includes(w));
   });
   const chosen = scanFilament(t.id);
-  const shown = rows.filter(f => f !== chosen).slice(0, 40);
+  // Once one is picked the list folds away, which brings the Save button into view.
+  const folded = chosen && !words.length;
+  const shown = folded ? [] : rows.filter(f => f !== chosen).slice(0, 40);
   if (chosen) shown.unshift(chosen);
   document.getElementById('scan-teach-list').innerHTML = shown.map(f => `
     <button type="button" class="scan-pick${f.id === t.id ? ' active' : ''}" data-id="${escAttr(f.id)}" onclick="setScanTeachFilament(this.dataset.id)">
       <span class="color-dot" style="background:${escAttr(f.color || '#ccc')}"></span>
       <span class="scan-row-main"><b>${esc(f.colorname || '(no color name)')}</b><small>${esc(f.brand)} · ${esc(f.type)}</small></span>
       <small>${scanQty(f)}</small>
-    </button>`).join('') + (rows.length > 40 ? '<div class="scan-note">Type a color or type to narrow the list.</div>' : '')
+    </button>`).join('') + (folded ? '<button type="button" class="btn-ghost" onclick="setScanTeachFilament(\'\')">Pick a different one</button>' : rows.length > 40 ? '<div class="scan-note">Type a color or type to narrow the list.</div>' : '')
     || '<div class="scan-note">No match. Use "+ New filament" to add it.</div>';
   const btn = document.getElementById('scan-teach-save');
   btn.disabled = !!t.saving;
   btn.textContent = t.saving ? 'Saving...'
-    : { take: 'Save and take one out', add: 'Save and add one', count: 'Save and count it' }[scan.mode];
+    : { take: 'Save and take one out', add: t.alreadyAdded ? 'Save' : 'Save and add one', count: 'Save and count it' }[scan.mode];
 }
 
 // ---- Counting everything ----
