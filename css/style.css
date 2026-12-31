@@ -1499,7 +1499,10 @@ tr:hover td { background: var(--bg); }
   font-size: 16px;
 }
 
+#scan-teach { scroll-margin-top: 68px; }
 #scan-teach-search { margin: 10px 0; }
+.scan-suggest { margin: 10px 0 14px; padding: 10px 12px; border: 1px solid var(--border-med); border-radius: var(--radius-sm); }
+.scan-suggest .btn-primary { width: 100%; min-height: 48px; justify-content: center; margin: 4px 0 10px; }
 .scan-typed { display: flex; gap: 8px; margin-bottom: 12px; }
 .scan-pick-list { max-height: 260px; overflow-y: auto; }
 
