@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>3D YEEHAW HQ</title>
-  <link rel="stylesheet" href="css/style.css?v=2026-12-30a">
+  <link rel="stylesheet" href="css/style.css?v=2026-12-31a">
   <script>
     (function() {
       try {
@@ -108,6 +108,12 @@
       <div id="scan-teach" class="scan-card hidden">
         <h2>Which filament is this?</h2>
         <p class="scan-note">Barcode <b id="scan-teach-code"></b>. You only do this once per barcode.</p>
+        <div id="scan-suggest" class="scan-suggest hidden">
+          <p class="scan-note">HQ knows this box, but it isn't in your list yet:</p>
+          <div id="scan-suggest-item" class="scan-row"></div>
+          <button type="button" class="btn-primary" id="scan-suggest-add" onclick="addScanSuggestion()">Add to my list</button>
+          <p class="scan-note">Not right? Choose it yourself below.</p>
+        </div>
         <div class="scan-modes">
           <button type="button" class="scan-mode scan-kind" data-kind="spool" onclick="setScanTeachKind('spool')">With spool</button>
           <button type="button" class="scan-mode scan-kind" data-kind="refill" onclick="setScanTeachKind('refill')">Refill</button>
@@ -518,6 +524,6 @@
 <script src="js/config.js?v=2026-11-08b"></script>
 <script src="js/sheets.js?v=2026-12-30a"></script>
 <script src="js/app.js?v=2026-12-30a"></script>
-<script src="js/scan.js?v=2026-12-30b"></script>
+<script src="js/scan.js?v=2026-12-31a"></script>
 </body>
 </html>
